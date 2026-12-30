@@ -120,6 +120,16 @@ def test_resize_by_matrix_matches_interpolate(mode, antialias, size):
     torch.testing.assert_close(*grads, atol=1e-4, rtol=1e-4)
 
 
+@pytest.mark.parametrize("args", [(2,), (3, 2, 1), (3, 2), (3, 3), (2, 1)])
+def test_max_pooling_from_slices_matches_the_original(args):
+    x = torch.randn(2, 5, 17, 16, requires_grad=True)
+    expected = torch.nn.functional.max_pool2d(x, *args)
+    actual = fast.max_pool2d(x, *args)
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+    grads = [torch.autograd.grad(y.square().sum(), x)[0] for y in (actual, expected)]
+    torch.testing.assert_close(*grads)
+
+
 def test_opencv_transforms_match_pil():
     y, x = np.mgrid[0:200, 0:200]  # smooth and colorful, as photographs are
     pixels = np.stack([x, y, 255 - (x + y) // 2], -1).astype(np.uint8)

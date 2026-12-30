@@ -157,6 +157,30 @@ def _recent(queue):
     return queue.out[end - (1 << end.bit_length() >> 1) : end]
 
 
+_max_pool2d = F.max_pool2d
+
+
+def max_pool2d(x, kernel_size, stride=None, padding=0, dilation=1, *args, **kwargs):
+    """``F.max_pool2d`` from slices and maxima: Trainium runs the original on the CPU."""
+    size = [kernel_size] * 2 if isinstance(kernel_size, int) else list(kernel_size)
+    step = stride or size
+    step = [step] * 2 if isinstance(step, int) else list(step)
+    pad = [padding] * 2 if isinstance(padding, int) else list(padding)
+    if dilation not in (1, (1, 1)) or any(args) or any(kwargs.values()):
+        return _max_pool2d(x, kernel_size, stride, padding, dilation, *args, **kwargs)
+    if any(pad):
+        x = F.pad(x, (pad[1], pad[1], pad[0], pad[0]), value=float("-inf"))
+    for dim, k, s in ((-2, size[0], step[0]), (-1, size[1], step[1])):
+        out = (x.shape[dim] - k) // s + 1
+        if k == s:
+            x = x.narrow(dim, 0, out * k).unflatten(dim, (out, k)).amax(dim)
+        else:
+            parts = [slice(i, i + (out - 1) * s + 1, s) for i in range(k)]
+            parts = [x[..., p, :] if dim == -2 else x[..., p] for p in parts]
+            x = functools.reduce(torch.maximum, parts)
+    return x
+
+
 _randperm = torch.randperm
 
 
@@ -183,6 +207,7 @@ def remove_waits(module, trainer):
     # TiCo's covariance is the one training state that no method code synchronizes.
     if type(module).__name__ != "TiCO" and hasattr(trainer.strategy, "_ddp_kwargs"):
         trainer.strategy._ddp_kwargs["broadcast_buffers"] = False
+    F.max_pool2d = max_pool2d
     F.interpolate = interpolate  # the CPU resizes position embeddings otherwise
     # BatchNorm's int64 step counter goes through the host, once per layer and step.
     # Only a cumulative average (momentum=None) reads it.
