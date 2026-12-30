@@ -154,18 +154,18 @@ class EfficientResidual(NaiveResidual):
             return x + self.fn(self.norm(x), **kwargs)
         b, _, _ = x.shape
         n_keep = max(int(b * self.keep_prob), 1)
-        indices = torch.randperm(b, device=x.device)[:n_keep]
+        order = torch.randperm(b, device=x.device)
+        indices = order[:n_keep]
         for k, v in kwargs.items():
             if v is not None:
-                kwargs[k] = v[indices]
-        return torch.index_add(
-            x,
-            dim=0,
-            # Autocast leaves master registers in fp32; index_add requires matching dtypes.
-            source=self.fn(self.norm(x[indices]), **kwargs).to(x.dtype),
-            index=indices,
-            alpha=b / n_keep,
-        )
+                kwargs[k] = v.index_select(0, indices)
+        kept = self.fn(self.norm(x.index_select(0, indices)), **kwargs)
+        # Autocast leaves master registers in fp32; the sum requires matching dtypes.
+        kept = kept.to(x.dtype) * (b / n_keep)
+        # The same as index_add, which is very slow on some devices: zeros for the
+        # dropped samples, then every sample back in its place.
+        dropped = kept.new_zeros(b - n_keep, *kept.shape[1:])
+        return x + torch.cat([kept, dropped]).index_select(0, order.argsort())
 
 
 class Block(nn.Module):
