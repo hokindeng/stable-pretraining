@@ -199,7 +199,9 @@ def _rotate(x, coords, freqs):
 
 @functools.lru_cache(maxsize=None)
 def _compiled_rotate():
-    return torch.compile(_rotate, backend="neuron")
+    # One program per shape: the backend does not take shapes with symbols.
+    torch._dynamo.config.recompile_limit = 64
+    return torch.compile(_rotate, backend="neuron", dynamic=False)
 
 
 def rotary(self, x, coords):
