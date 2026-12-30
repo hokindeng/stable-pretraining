@@ -34,7 +34,7 @@ def _hog_per_patch(
     ang = torch.atan2(gy, gx) % pi  # in [0, pi)
     bin_idx = torch.clamp((ang * n_bins / pi).long(), max=n_bins - 1)  # [B, C, H, W]
 
-    # Per-patch histograms via scatter-add. Reshape to [B, C, gh, p, gw, p].
+    # Per-patch histograms as one masked sum per bin. Reshape to [B, C, gh, p, gw, p].
     gh, gw = H // p, W // p
     mag_p = mag.view(B, C, gh, p, gw, p)
     bin_p = bin_idx.view(B, C, gh, p, gw, p)
@@ -43,10 +43,10 @@ def _hog_per_patch(
     bin_p = bin_p.permute(0, 1, 2, 4, 3, 5).contiguous()
     mag_flat = mag_p.view(B, C, gh * gw, p * p)
     bin_flat = bin_p.view(B, C, gh * gw, p * p)
-    hist = torch.zeros(
-        B, C, gh * gw, n_bins, device=images.device, dtype=mag_flat.dtype
+    # One masked sum per bin: a scatter over every pixel is very slow on some devices.
+    hist = torch.stack(
+        [(mag_flat * (bin_flat == b)).sum(dim=-1) for b in range(n_bins)], dim=-1
     )
-    hist.scatter_add_(-1, bin_flat, mag_flat)
     # Standardise per-patch (zero mean, unit variance over the bin dim) — the
     # MaskFeat paper does this so the prediction target is well-conditioned
     # without being L2-flattened.
@@ -132,10 +132,8 @@ def maskfeat(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]
         encoded = _encode(self, images, mask)
         pred = self.head(encoded)
 
-        flat_mask = mask.bool().view(-1)
-        flat_pred = pred.reshape(-1, pred.shape[-1])[flat_mask]
-        flat_target = target.reshape(-1, target.shape[-1])[flat_mask]
-        loss = F.mse_loss(flat_pred, flat_target)
+        error = F.mse_loss(pred, target, reduction="none").mean(dim=-1)
+        loss = (error * mask).sum() / mask.sum()
 
         # Mean of all patch tokens (unmasked + masked) — using only unmasked
         # tokens biases the probe toward unmasked content, which damages it.

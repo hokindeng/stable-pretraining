@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from stable_pretraining.methods._common import _get_views_list
+from stable_pretraining.methods._common import _embed_views, _get_views_list
 
 __all__ = ["vicregl"]
 
@@ -94,8 +94,9 @@ def vicregl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             )
 
         # Global features (CLS) and patch tokens
-        f1 = self.encoder.forward_features(views[0]["image"])
-        f2 = self.encoder.forward_features(views[1]["image"])
+        f1, f2 = _embed_views(
+            self.encoder.forward_features, [view["image"] for view in views]
+        )
         cls1, p1 = _split(self.encoder, f1)
         cls2, p2 = _split(self.encoder, f2)
         out["embedding"] = torch.cat([cls1, cls2], dim=0)
@@ -120,8 +121,10 @@ def vicregl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             nzl2 = F.normalize(zl2, dim=-1)
             sim = nzl1 @ nzl2.transpose(1, 2)  # [B, N, N]
             nn_idx = sim.argmax(dim=-1)  # [B, N]
-            idx = nn_idx.unsqueeze(-1).expand(-1, -1, zl2.shape[-1])
-            zl2_aligned = torch.gather(zl2, dim=1, index=idx)
+            # The same as a gather, whose gradient is an element-wise scatter: slow on
+            # some devices.
+            match = F.one_hot(nn_idx, N).to(zl2.dtype)  # [B, N, N]
+            zl2_aligned = match @ zl2
             loss_local = self.vicreg_loss(
                 zl1.reshape(B * N, -1), zl2_aligned.reshape(B * N, -1)
             )
