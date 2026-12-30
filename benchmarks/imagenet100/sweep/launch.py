@@ -88,7 +88,7 @@ def main():
         env = dict(os.environ, OMP_NUM_THREADS=threads, MASTER_PORT=str(29500 + slot))
         command = [sys.executable, str(here / "train.py"), method]
         command += ["--data", a.data, "--out", a.out, "--accelerator", a.accelerator]
-        command += ["--workers", threads]
+        command += ["--workers", str(min(16, int(threads)))]
         if a.accelerator == "neuron":
             cores = range(slot * CORES_PER_CHIP, (slot + 1) * CORES_PER_CHIP)
             # listed one by one: ranges such as "0-3" are misread by the runtime
