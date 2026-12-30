@@ -43,6 +43,7 @@ class Recipe:
         backbone: timm name given to ``encoder_arg``.
         own_optim: Keep the optimizer that the method class sets itself.
         needs: Method whose finished encoder this one starts from.
+        unused_parameters: Some parameters get no gradient, which plain DDP rejects.
         note: Caveat to print with the result.
     """
 
@@ -55,6 +56,7 @@ class Recipe:
     backbone: str = VIT
     own_optim: bool = False
     needs: Optional[str] = None
+    unused_parameters: bool = False
     note: str = ""
 
 
@@ -112,7 +114,11 @@ RECIPES: dict[str, Recipe] = {
     "CMC": Recipe(views="lab", note="two ViT-S/16, one per color space"),
     "EquiMod": Recipe(views="equimod"),
     "IWM": Recipe(
-        views="iwm", kwargs=dict(predictor_depth=12), lr=1e-3, weight_decay=0.04
+        views="iwm",
+        kwargs=dict(predictor_depth=12),
+        lr=1e-3,
+        weight_decay=0.04,
+        unused_parameters=True,
     ),
     "PCL": Recipe(views="pcl"),
     # --- multi-crop ----------------------------------------------------------
@@ -157,7 +163,7 @@ RECIPES: dict[str, Recipe] = {
         own_optim=True,
         note="own ViT-S/16 with 16 registers",
     ),
-    "CrossMAE": Recipe(views="one"),
+    "CrossMAE": Recipe(views="one", unused_parameters=True),
     "Data2Vec": Recipe(
         views="one",
         kwargs=dict(top_k_blocks=12, ema_decay_start=0.9998, ema_decay_end=1.0),
@@ -172,9 +178,11 @@ RECIPES: dict[str, Recipe] = {
         lr=1e-3,
         weight_decay=0.04,
         encoder_arg="model_or_model_name",
+        unused_parameters=True,
     ),
     "LFR": Recipe(
         views="one",
+        unused_parameters=True,
         own_optim=True,
         note="trains the encoder in 1 of 6 epochs, as in the paper",
     ),

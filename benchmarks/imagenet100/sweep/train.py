@@ -61,6 +61,8 @@ def build(args, steps, dataset_size):
         kwargs[recipe.encoder_arg] = recipe.backbone
     if args.method == "DIET":
         kwargs["num_samples"] = dataset_size
+    if args.method == "PCL":  # the class default of 2 negatives is a toy value
+        kwargs["num_proto_negatives"] = min(1024, pcl_clusters(dataset_size)[0] // 2)
     if args.method == "CAPI":
         kwargs.update(total_steps=steps, warmup_steps=max(1, steps // 10))
     if recipe.needs:
@@ -112,15 +114,23 @@ def load_stage1(args, recipe):
     return model.encoder
 
 
-def rename_indices(batch):
-    """PCL reads the dataset index as a top-level ``indices`` tensor."""
-    source = batch["view1"] if "view1" in batch else batch
-    batch["indices"] = source["sample_idx"]
-    return batch
+def pcl_clusters(images):
+    """The paper's 25k, 50k and 100k clusters for 1.28M images, scaled down."""
+    return [max(32, int(images * k / 1_281_167)) for k in (25e3, 50e3, 100e3)]
 
 
 def pcl_collate(samples):
-    return rename_indices(torch.utils.data.default_collate(samples))
+    """PCL reads the views and the dataset ``indices`` as top-level tensors."""
+    batch = torch.utils.data.default_collate(samples)
+    if "view1" not in batch:  # clean images, for the clustering
+        return {"image": batch["image"], "indices": batch["sample_idx"]}
+    view1, view2 = batch["view1"], batch["view2"]
+    return {
+        "view1": view1["image"],
+        "view2": view2["image"],
+        "indices": view1["sample_idx"],
+        "label": view1["label"],
+    }
 
 
 class Curve(pl.Callback):
@@ -228,7 +238,7 @@ def make_trainer(args, folder, callbacks, steps_per_epoch):
         enable_model_summary=False,
         default_root_dir=str(folder),
     )
-    if args.method == "LFR" and args.devices > 1:
+    if RECIPES[args.method].unused_parameters and args.devices > 1:
         config["strategy"] = "ddp_find_unused_parameters_true"
     if args.accelerator == "neuron":
         from stable_pretraining.utils.neuron import resolve_neuron_trainer_config
@@ -301,11 +311,9 @@ def main(argv=None):
             num_workers=args.workers,
             collate_fn=pcl_collate,
         )
-        # The paper's 25k/50k/100k clusters for 1.28M images, scaled to ImageNet-100
-        clusters = [max(2, len(dataset) * k // 1_281_167) for k in (25e3, 50e3, 100e3)]
         callbacks.append(
             PCLClusteringCallback(
-                clustering, [int(k) for k in clusters], refresh_every=5
+                clustering, pcl_clusters(len(dataset)), refresh_every=5
             )
         )
 
