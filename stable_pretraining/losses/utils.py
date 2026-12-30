@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as F
 import torch.distributed as dist
 from loguru import logger as logging
-from ..utils import all_gather
+from ..utils import all_gather, all_reduce, get_world_size
 
 
 def off_diagonal(x):
@@ -71,14 +71,22 @@ class VCRegLoss(torch.nn.Module):
         Returns:
             float: The computed loss.
         """
-        z_i = torch.cat(all_gather(z_i), 0)
+        size = z_i.size(0) * get_world_size()
+        if get_world_size() > 1 and size > 2 * z_i.size(1):
+            # Many samples, as with VICRegL's patches: reduce the D x D statistics
+            # instead of gathering N x D samples. Rank sizes are equal, as for a gather.
+            z_i = z_i - all_reduce(z_i.sum(dim=0)) / size
+            var_i = all_reduce(z_i.float().square().sum(dim=0)) / (size - 1)
+            cov_i = all_reduce(z_i.T @ z_i) / (size - 1)
+        else:
+            z_i = torch.cat(all_gather(z_i), 0)
+            z_i = z_i - z_i.mean(dim=0)
+            var_i = z_i.var(dim=0)
+            cov_i = (z_i.T @ z_i) / (size - 1)
 
-        z_i = z_i - z_i.mean(dim=0)
-
-        std_i = torch.sqrt(z_i.var(dim=0) + self.epsilon)
+        std_i = torch.sqrt(var_i + self.epsilon)
         std_loss = torch.mean(F.relu(1 - std_i)) / 2
 
-        cov_i = (z_i.T @ z_i) / (z_i.size(0) - 1)
         cov_loss = off_diagonal(cov_i).pow_(2).sum().div(z_i.size(1))
 
         loss = self.std_coeff * std_loss + self.cov_coeff * cov_loss
