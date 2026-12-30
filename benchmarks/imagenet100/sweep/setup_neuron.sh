@@ -1,6 +1,7 @@
 #!/bin/bash
 # Prepare a Trainium machine (Neuron deep learning AMI): environment, code, images.
 # Usage: bash setup_neuron.sh /data   (a folder with at least 60 GB free)
+# NEFF_CACHE=s3://BUCKET/neff_cache.tgz restores programs compiled on another machine.
 set -euo pipefail
 ROOT=${1:?folder for the environment and the data}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -36,6 +37,10 @@ if [ ! -f "$ROOT/in100/validation.npz" ]; then
             mv '$ROOT/parquet/{}.part' '$ROOT/parquet/{}'; }"
     "$ROOT/venv/bin/python" "$HERE/data.py" --parquet "$ROOT/parquet" \
         --out "$ROOT/in100" --workers "$(nproc)"
+fi
+if [ -n "${NEFF_CACHE:-}" ] && [ ! -d /tmp/neff_cache ]; then
+    aws s3 cp --only-show-errors "$NEFF_CACHE" "$ROOT/neff_cache.tgz"
+    tar xzf "$ROOT/neff_cache.tgz" -C /tmp
 fi
 # neuronx-cc lives in the AMI's environment
 echo "export PATH=$ROOT/venv/bin:$BASE/bin:/opt/aws/neuron/bin:\$PATH" >"$ROOT/env.sh"

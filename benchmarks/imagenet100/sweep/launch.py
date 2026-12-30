@@ -72,7 +72,9 @@ def main():
     (out / "logs").mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
     free, running, tries, failed = list(range(a.slots)), {}, {}, []
-    threads = str(max(1, (os.cpu_count() or 8) // a.slots // 2))
+    # CPU cores per process: 192 / 16 chips / 4 processes = 3 on a trn2.48xlarge
+    ranks = CORES_PER_CHIP if a.accelerator == "neuron" else 1
+    threads = str(max(1, (os.cpu_count() or 8) // a.slots // ranks))
     last_sync = time.time()
 
     def folder(method):
@@ -86,6 +88,7 @@ def main():
         env = dict(os.environ, OMP_NUM_THREADS=threads, MASTER_PORT=str(29500 + slot))
         command = [sys.executable, str(here / "train.py"), method]
         command += ["--data", a.data, "--out", a.out, "--accelerator", a.accelerator]
+        command += ["--workers", threads]
         if a.accelerator == "neuron":
             cores = range(slot * CORES_PER_CHIP, (slot + 1) * CORES_PER_CHIP)
             # listed one by one: ranges such as "0-3" are misread by the runtime

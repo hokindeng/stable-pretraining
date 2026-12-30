@@ -25,6 +25,12 @@ BEiT uses a random-projection tokenizer. LFR trains its encoder in one epoch out
 LocalDIM needs a convnet and uses ResNet-18. CMC trains two encoders. Methods with local
 crops process more pixels per epoch.
 
+**Changed for speed** (`fast.py`). A Trainium chip compiles one program per tensor
+shape, so a few shapes are limited. The predictor and target masks of IJEPA, IWM and
+the other multi-block methods keep a multiple of 8 patches. While a queue fills up,
+the loss uses its latest 2^k entries; once it is full, all of them. Hue and blur run in
+OpenCV. The same code runs on every accelerator.
+
 ## Run
 
 ```bash
@@ -35,6 +41,10 @@ python launch.py --data /data/in100 --out /data/runs --slots 16 --machine 0/2 \
     --measured /data/pilot/measured.json --sync s3://BUCKET/PREFIX
 python collect.py /data/runs --out table.md --json results.json
 ```
+
+Programs compiled in the pilot are in `/tmp/neff_cache`. Archive that folder, and
+`NEFF_CACHE=s3://BUCKET/neff_cache.tgz bash setup_neuron.sh /data` starts the next
+machine with them.
 
 Any command can be repeated: finished runs are skipped and stopped ones resume from
 their last checkpoint. `python data.py --parquet DIR --out DIR` prepares the images on
