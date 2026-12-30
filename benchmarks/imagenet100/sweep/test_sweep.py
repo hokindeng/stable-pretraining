@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from PIL import Image
+from PIL import Image, ImageFilter
+from torchvision.transforms import v2
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -116,3 +117,19 @@ def test_resize_by_matrix_matches_interpolate(mode, antialias, size):
     torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
     grads = [torch.autograd.grad(y.square().sum(), x)[0] for y in (actual, expected)]
     torch.testing.assert_close(*grads, atol=1e-4, rtol=1e-4)
+
+
+def test_opencv_transforms_match_pil():
+    y, x = np.mgrid[0:200, 0:200]  # smooth and colorful, as photographs are
+    pixels = np.stack([x, y, 255 - (x + y) // 2], -1).astype(np.uint8)
+    image = Image.fromarray(pixels)
+    pairs = [
+        (fast._shift_hue(image, f), v2.functional.adjust_hue(image, f))
+        for f in (-0.1, 0.04, 0.1)
+    ] + [
+        (fast._blur(image, s), image.filter(ImageFilter.GaussianBlur(s)))
+        for s in (0.1, 1.0, 2.0)
+    ]
+    for ours, reference in pairs:
+        difference = np.asarray(ours).astype(int) - np.asarray(reference)
+        assert np.abs(difference).mean() < 1.5

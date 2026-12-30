@@ -26,7 +26,7 @@ from data import (
     to_device,
 )
 from evaluate import extract, score
-from fast import quiet_callbacks, remove_waits
+from fast import quiet_callbacks, remove_waits, use_opencv
 from recipes import RECIPES
 
 BASE_BATCH = 256
@@ -297,6 +297,7 @@ def main(argv=None):
         default_callbacks={"hf_checkpoint": False, "env_dump": False},
     )
 
+    use_opencv()
     transform = TRAIN_TRANSFORMS[recipe.views][0]()
     dataset = PixelDataset(args.data, "train", transform)
     if args.synthetic:

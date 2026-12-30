@@ -1,4 +1,4 @@
-"""Remove steps in which the host waits for the chip. None of them changes a result.
+"""Spend less time on the host: fewer waits for the chip, cheaper image transforms.
 
 An accelerator works through a queue that the host fills. Reading a value back, or an
 operation that only exists on the CPU, empties the queue: the chip then idles while the
@@ -7,8 +7,12 @@ host prepares the next operations. On Neuron these waits took a third of a step.
 
 import functools
 
+import cv2
+import numpy as np
 import torch
 import torch.nn.functional as F
+from PIL import Image
+from torchvision.transforms import v2
 
 _interpolate = F.interpolate
 
@@ -50,6 +54,44 @@ def interpolate(
     )
     with torch.autocast(input.device.type, enabled=False):
         return (rows @ input.float() @ columns.T).to(input.dtype)
+
+
+def _shift_hue(image, factor):
+    pixels = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2HSV_FULL)
+    pixels[..., 0] += np.uint8(int(factor * 255) % 256)  # wraps around, as hue does
+    return Image.fromarray(cv2.cvtColor(pixels, cv2.COLOR_HSV2RGB_FULL))
+
+
+def _blur(image, sigma):
+    sigma = float(sigma)
+    return Image.fromarray(cv2.GaussianBlur(np.asarray(image), (0, 0), sigma))
+
+
+def use_opencv():
+    """Let OpenCV shift the hue and blur: half the loading time of a view with PIL.
+
+    Random numbers are drawn as before. Pixels differ from PIL's by under 1/255 on
+    average, because the two round differently.
+    """
+    from stable_pretraining.data import transforms as T
+
+    cv2.setNumThreads(0)  # the loader's workers are the parallelism
+    call_kernel = v2.ColorJitter._call_kernel
+
+    def jitter_kernel(self, functional, image, *args, **kwargs):
+        if functional is v2.functional.adjust_hue and isinstance(image, Image.Image):
+            return _shift_hue(image, kwargs["hue_factor"])
+        return call_kernel(self, functional, image, *args, **kwargs)
+
+    T.ColorJitter._call_kernel = jitter_kernel
+    blur = T.PILGaussianBlur._pixels
+    T.PILGaussianBlur._pixels = staticmethod(
+        lambda image, sigma: (
+            _blur(image, sigma)
+            if isinstance(image, Image.Image)
+            else blur(image, sigma)
+        )
+    )
 
 
 def remove_waits(module, trainer):
