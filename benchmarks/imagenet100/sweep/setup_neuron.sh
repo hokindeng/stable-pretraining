@@ -12,14 +12,18 @@ URL=https://huggingface.co/datasets/clane9/imagenet-100/resolve/$REVISION/data
 mkdir -p "$ROOT/parquet"
 if [ ! -x "$ROOT/venv/bin/python" ]; then
     "$BASE/bin/python" -m venv "$ROOT/venv"
-    # see the packages of the AMI's environment, torch-neuronx included
+    # See the packages of the AMI's environment. torch-neuronx is an editable
+    # install there, so its own .pth files have to run too: addsitedir does that.
     SITE=$("$BASE/bin/python" -c "import site; print(site.getsitepackages()[0])")
-    echo "$SITE" >"$("$ROOT/venv/bin/python" -c "import site; print(site.getsitepackages()[0])")/ami.pth"
+    echo "import site; site.addsitedir('$SITE')" >"$("$ROOT/venv/bin/python" -c "import site; print(site.getsitepackages()[0])")/ami.pth"
 fi
 TORCH=$("$ROOT/venv/bin/python" -c "import torch; print(torch.__version__.split('+')[0])")
 "$ROOT/venv/bin/pip" install -q -e "$REPO" "torch==$TORCH" pyarrow
+# PyPI serves the CUDA build of torchvision, which does not load beside a CPU torch
+"$ROOT/venv/bin/pip" install -q --no-deps --force-reinstall torchvision \
+    --index-url https://download.pytorch.org/whl/cpu
 "$ROOT/venv/bin/python" - <<PY
-import torch, torch_neuronx
+import torch, torch_neuronx, torchvision
 assert torch.__version__.startswith("$TORCH"), torch.__version__
 print("torch", torch.__version__, "torch_neuronx", torch_neuronx.__version__)
 PY
@@ -27,8 +31,12 @@ PY
 if [ ! -f "$ROOT/in100/validation.npz" ]; then
     { for i in $(seq -f '%05g' 0 16); do echo "train-$i-of-00017.parquet"; done
       echo validation-00000-of-00001.parquet; } |
-        xargs -P 6 -I{} curl -sfL --retry 5 -C - -o "$ROOT/parquet/{}" "$URL/{}"
+        xargs -P 6 -I{} sh -c "[ -f '$ROOT/parquet/{}' ] || {
+            curl -sfL --retry 5 -C - -o '$ROOT/parquet/{}.part' '$URL/{}' &&
+            mv '$ROOT/parquet/{}.part' '$ROOT/parquet/{}'; }"
     "$ROOT/venv/bin/python" "$HERE/data.py" --parquet "$ROOT/parquet" \
         --out "$ROOT/in100" --workers "$(nproc)"
 fi
-echo "ready: export PATH=$ROOT/venv/bin:/opt/aws/neuron/bin:\$PATH"
+# neuronx-cc lives in the AMI's environment
+echo "export PATH=$ROOT/venv/bin:$BASE/bin:/opt/aws/neuron/bin:\$PATH" >"$ROOT/env.sh"
+echo "ready: source $ROOT/env.sh"

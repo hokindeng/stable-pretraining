@@ -10,8 +10,10 @@ on a new machine, copy them back first and give the same command to continue.
 """
 
 import argparse
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -99,7 +101,11 @@ def main():
         running[slot] = (
             method,
             subprocess.Popen(
-                [*command, *a.train_args], env=env, stdout=log, stderr=log
+                [*command, *a.train_args],
+                env=env,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
             ),
         )
 
@@ -115,6 +121,9 @@ def main():
         for slot, (method, process) in list(running.items()):
             if process.poll() is None:
                 continue
+            # no other rank may outlive the run and keep the chip's cores
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             del running[slot]
             free.append(slot)
             done = (folder(method) / "result.json").exists()

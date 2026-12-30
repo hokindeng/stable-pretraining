@@ -9,7 +9,10 @@ Methods already in ``pilot.json`` are skipped, so the command can be repeated.
 """
 
 import argparse
+import contextlib
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -44,7 +47,7 @@ def main():
         if rows.get(method, {}).get("ok"):
             continue
         command = [sys.executable, str(Path(__file__).parent / "train.py"), method]
-        command += ["--data", a.data, "--out", a.out, "--tag", tag, "--epochs", "1"]
+        command += ["--data", a.data, "--out", a.out, f"--tag={tag}", "--epochs", "1"]
         command += ["--steps-per-epoch", str(a.steps), "--warmup-epochs", "0.1"]
         command += ["--accelerator", a.accelerator, "--devices", str(a.devices)]
         command += ["--workers", str(a.workers), "--final-per-class", "10"]
@@ -53,12 +56,15 @@ def main():
             command += ["--stage1", str(out / f"{RECIPES[method].needs}-s0{tag}")]
         start, log = time.time(), out / f"{method}{tag}.log"
         with open(log, "w") as f:
+            run = subprocess.Popen(command, stdout=f, stderr=f, start_new_session=True)
             try:
-                code = subprocess.run(
-                    command, stdout=f, stderr=f, timeout=a.timeout
-                ).returncode
+                code = run.wait(timeout=a.timeout)
             except subprocess.TimeoutExpired:
                 code = "timeout"
+            # the other ranks are children: none may outlive the run and keep its cores
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
         folder = out / f"{method}-s0{tag}"
         row = {"ok": (folder / "result.json").exists(), "code": code}
         row["wall_seconds"] = round(time.time() - start)

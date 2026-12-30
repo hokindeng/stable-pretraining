@@ -29,7 +29,7 @@ crops process more pixels per epoch.
 
 ```bash
 bash setup_neuron.sh /data                 # environment, download, decode (Trainium)
-export PATH=/data/venv/bin:/opt/aws/neuron/bin:$PATH
+source /data/env.sh
 python pilot.py --data /data/in100 --out /data/pilot          # speed of every recipe
 python launch.py --data /data/in100 --out /data/runs --slots 16 --machine 0/2 \
     --measured /data/pilot/measured.json --sync s3://BUCKET/PREFIX
