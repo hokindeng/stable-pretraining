@@ -6,6 +6,7 @@ host prepares the next operations. On Neuron these waits took a third of a step.
 """
 
 import functools
+import importlib
 
 import cv2
 import numpy as np
@@ -118,6 +119,22 @@ def _draw(masking, forward, batch, patches, grid_h, grid_w):
     return out
 
 
+def salt_masks(generate):
+    """The same limit on the mask sizes for SALT, which draws its own block masks."""
+
+    @functools.wraps(generate)
+    def wrapped(self, grid_h, grid_w, device):
+        for _ in range(1000):
+            context, target = generate(self, grid_h, grid_w, torch.device("cpu"))
+            if len(target) % MASK_STEP == 0 and len(context) >= MASK_STEP:
+                break
+        size = max(1, len(context) // MASK_STEP) * MASK_STEP
+        context = context[torch.randperm(len(context))[:size].sort().values]
+        return context.to(device), target.to(device)
+
+    return wrapped
+
+
 def sample_on_cpu(forward, multiple):
     """Let a masking module draw its masks on the CPU and copy the result.
 
@@ -155,6 +172,23 @@ def _recent(queue):
         return queue.out
     end = state["pointer"]
     return queue.out[end - (1 << end.bit_length() >> 1) : end]
+
+
+_attention = F.scaled_dot_product_attention
+
+#: Largest attention of one call, images x queries x keys: 128 images at 224 px.
+#: On Trn2, 256 images take 170 ms instead of 2 x 3 ms.
+ATTENTION_LIMIT = 128 * 200 * 200
+
+
+def attention(query, key, value, attn_mask=None, *args, **kwargs):
+    """``F.scaled_dot_product_attention`` in parts when the batch is too large."""
+    images = len(query)
+    size = images * query.shape[-2] * key.shape[-2]
+    if attn_mask is not None or size <= ATTENTION_LIMIT or images % 2:
+        return _attention(query, key, value, attn_mask, *args, **kwargs)
+    halves = zip(query.chunk(2), key.chunk(2), value.chunk(2))
+    return torch.cat([attention(q, k, v, None, *args, **kwargs) for q, k, v in halves])
 
 
 _max_pool2d = F.max_pool2d
@@ -234,6 +268,11 @@ def remove_waits(module, trainer):
         from stable_pretraining.backbone.capi import Rope
 
         Rope.forward = rotary
+    if type(module).__name__ == "SALT":
+        salt = importlib.import_module("stable_pretraining.methods.salt.forward")
+        if not hasattr(salt._generate_masks, "__wrapped__"):
+            salt._generate_masks = salt_masks(salt._generate_masks)
+    F.scaled_dot_product_attention = attention
     F.max_pool2d = max_pool2d
     F.interpolate = interpolate  # the CPU resizes position embeddings otherwise
     # BatchNorm's int64 step counter goes through the host, once per layer and step.

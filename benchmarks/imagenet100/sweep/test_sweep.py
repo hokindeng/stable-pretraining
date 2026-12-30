@@ -3,6 +3,7 @@
 Run with ``pytest benchmarks/imagenet100/sweep/test_sweep.py``.
 """
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -128,6 +129,32 @@ def test_max_pooling_from_slices_matches_the_original(args):
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     grads = [torch.autograd.grad(y.square().sum(), x)[0] for y in (actual, expected)]
     torch.testing.assert_close(*grads)
+
+
+def test_attention_in_parts_matches_the_original(monkeypatch):
+    monkeypatch.setattr(fast, "ATTENTION_LIMIT", 2 * 5 * 7)
+    q = torch.randn(8, 3, 5, 4, requires_grad=True)
+    k, v = torch.randn(2, 8, 3, 7, 4)
+    expected = fast._attention(q, k, v)
+    actual = fast.attention(q, k, v)
+    torch.testing.assert_close(actual, expected)
+    grads = [torch.autograd.grad(y.square().sum(), q)[0] for y in (actual, expected)]
+    torch.testing.assert_close(*grads)
+
+
+def test_salt_masks_have_few_sizes():
+    class Method:
+        num_targets, context_scale, target_scale = 4, (0.85, 1.0), (0.15, 0.2)
+        context_aspect_ratio, target_aspect_ratio = (1.0, 1.0), (0.75, 1.5)
+
+    salt = importlib.import_module("stable_pretraining.methods.salt.forward")
+    generate = salt._generate_masks
+    draw = fast.salt_masks(getattr(generate, "__wrapped__", generate))
+    for _ in range(50):
+        context, target = draw(Method, 14, 14, "cpu")
+        assert len(target) % fast.MASK_STEP == len(context) % fast.MASK_STEP == 0
+        assert len(context) > 0
+        assert not set(context.tolist()) & set(target.tolist())
 
 
 def test_opencv_transforms_match_pil():
