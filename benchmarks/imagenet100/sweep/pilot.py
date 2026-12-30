@@ -32,7 +32,7 @@ def main():
     p.add_argument("--accelerator", default="neuron")
     p.add_argument("--devices", type=int, default=4)
     p.add_argument("--workers", type=int, default=3, help="per device")
-    p.add_argument("--steps", type=int, default=100)
+    p.add_argument("--steps", type=int, default=120)
     p.add_argument("--epochs", type=int, default=400, help="of the real run")
     p.add_argument("--methods", nargs="*")
     p.add_argument("--timeout", type=int, default=2400, help="seconds per method")

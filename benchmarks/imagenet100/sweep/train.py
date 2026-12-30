@@ -26,7 +26,7 @@ from data import (
     to_device,
 )
 from evaluate import extract, score
-from fast import quiet_callbacks, remove_waits, use_opencv
+from fast import remove_waits, use_opencv, when_training_starts
 from recipes import RECIPES
 
 BASE_BATCH = 256
@@ -142,6 +142,10 @@ def pcl_collate(samples):
     }
 
 
+#: Speed counts from here: past the shapes that a filling queue goes through.
+WARM = 70
+
+
 class Curve(pl.Callback):
     """Evaluate with :mod:`evaluate` during training and log speed."""
 
@@ -171,21 +175,23 @@ class Curve(pl.Callback):
         return score(*features, tune=full)
 
     def on_train_start(self, trainer, module):
-        quiet_callbacks(trainer)
+        when_training_starts(module, trainer)
 
     def on_train_epoch_start(self, trainer, module):
         self.start, self.steps, self.losses = time.time(), 0, []
 
     def on_train_batch_end(self, trainer, module, outputs, batch, batch_idx):
         self.steps += 1
-        if self.steps % 50 == 0 or self.steps <= 3:  # reading the loss syncs the device
+        if (
+            self.steps % 50 == 0 or self.steps <= 3 or self.steps == WARM
+        ):  # reading the loss syncs the device
             loss = outputs["loss"] if isinstance(outputs, dict) else outputs
             self.losses.append(float(loss.detach()))
             if not np.isfinite(self.losses[-1]):
                 raise FloatingPointError(f"loss is {self.losses[-1]}")
-        # Time from step 50, right after a sync, when the run is long enough. The first
+        # Time from step WARM, right after a sync, when the run is long enough. The first
         # steps compile, and queued work would otherwise count as done.
-        if self.steps in (5, 50):
+        if self.steps in (5, WARM):
             self.warm, self.warm_steps = time.time(), self.steps
 
     def on_train_epoch_end(self, trainer, module):
@@ -200,7 +206,7 @@ class Curve(pl.Callback):
             "loss": self.losses[-1] if self.losses else None,
             "seconds": round(now - self.start, 1),
         }
-        if self.steps > 10 and self.steps != 50:
+        if self.steps > 10 and self.steps != WARM:
             row["images_per_second"] = round(
                 (self.steps - self.warm_steps)
                 * self.args.batch_size

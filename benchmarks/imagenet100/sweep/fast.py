@@ -94,18 +94,45 @@ def use_opencv():
     )
 
 
-def _sample_on_cpu(forward):
+#: Masking modules, and whether the size of their masks varies.
+MASKINGS = {"PatchMasking": False, "IJEPAMasking": True, "MultiBlockMasking": True}
+
+#: Block masks keep a multiple of this many patches: a chip compiles once per shape.
+MASK_STEP = 8
+
+
+def _draw(masking, forward, batch, patches, grid_h, grid_w):
+    """Draw masks on the CPU, block masks again until their size is a multiple."""
+    dummy = torch.zeros(batch, patches, 1)
+    for _ in range(1000):
+        out = forward(masking, dummy, grid_h, grid_w)
+        blocks = out["target_idx"] if "target_idx" in out else out["ids_keep"]
+        if blocks.shape[1] % MASK_STEP == 0 and blocks.shape[1] > 0:
+            break
+    if "context_idx" in out and out["context_idx"].shape[1] > MASK_STEP:
+        # the context is a random subset already: drop up to seven more at random
+        context = out["context_idx"]
+        size = context.shape[1] // MASK_STEP * MASK_STEP
+        kept = torch.randperm(context.shape[1])[:size].sort().values
+        out["context_idx"] = context[:, kept]
+    return out
+
+
+def sample_on_cpu(forward, multiple):
     """Let a masking module draw its masks on the CPU and copy the result.
 
-    The samplers read values back and handle images one by one. Same distribution,
-    other random numbers.
+    The samplers read values back and handle images one by one. ``multiple`` limits
+    the number of patches to multiples of :data:`MASK_STEP`.
     """
 
     @functools.wraps(forward)
     def wrapped(self, x, grid_h, grid_w):
-        if not self.training or x.device.type == "cpu" or x.dim() != 3:
+        if not self.training or x.dim() != 3:
             return forward(self, x, grid_h, grid_w)
-        out = forward(self, torch.zeros(*x.shape[:2], 1), grid_h, grid_w)
+        if multiple:
+            out = _draw(self, forward, *x.shape[:2], grid_h, grid_w)
+        else:
+            out = forward(self, torch.zeros(*x.shape[:2], 1), grid_h, grid_w)
         fields = {
             k: [m.to(x.device) for m in v] if isinstance(v, list) else v.to(x.device)
             for k, v in out.items()
@@ -118,14 +145,33 @@ def _sample_on_cpu(forward):
     return wrapped
 
 
+def _recent(queue):
+    """Contents of a queue; while it fills, the latest 2^k entries only.
+
+    A queue that grows with every batch has a new shape, to be compiled, per step.
+    """
+    state = queue._read_state()
+    if state["filled"]:
+        return queue.out
+    end = state["pointer"]
+    return queue.out[end - (1 << end.bit_length() >> 1) : end]
+
+
 def remove_waits(module, trainer):
     """Apply to a module and its trainer before ``fit``."""
     from stable_pretraining.backbone import patch_masking
+    from stable_pretraining.callbacks.queues import UnsortedQueue
 
-    for name in ("PatchMasking", "IJEPAMasking", "MultiBlockMasking"):
+    for name, multiple in MASKINGS.items():
         cls = getattr(patch_masking, name)
         if not hasattr(cls.forward, "__wrapped__"):
-            cls.forward = _sample_on_cpu(cls.forward)
+            cls.forward = sample_on_cpu(cls.forward, multiple)
+    UnsortedQueue.get = _recent
+    # DDP copies rank 0's buffers to the other ranks before each forward, which also
+    # makes every counter below stale. Rank 0, which evaluates, is not affected.
+    # TiCo's covariance is the one training state that no method code synchronizes.
+    if type(module).__name__ != "TiCO" and hasattr(trainer.strategy, "_ddp_kwargs"):
+        trainer.strategy._ddp_kwargs["broadcast_buffers"] = False
     F.interpolate = interpolate  # the CPU resizes position embeddings otherwise
     # BatchNorm's int64 step counter goes through the host, once per layer and step.
     # Only a cumulative average (momentum=None) reads it.
@@ -140,8 +186,12 @@ def remove_waits(module, trainer):
     module.log = module.log_dict = lambda *args, **kwargs: None
 
 
-def quiet_callbacks(trainer):
-    """Stop the EMA callback from logging its coefficient; call when training starts."""
-    for callback in trainer.callbacks:
+def when_training_starts(module, trainer):
+    """The part that has to wait until DDP has wrapped the module."""
+    for callback in trainer.callbacks:  # logs the EMA coefficient every step
         if type(callback).__name__ == "TeacherStudentCallback":
             callback.verbose = False
+    # Queue positions and EMA coefficients are plain numbers to the host.
+    for layer in module.modules():
+        for name in getattr(layer, "_state_names", ()):
+            layer._buffers[name] = layer._buffers[name].cpu()

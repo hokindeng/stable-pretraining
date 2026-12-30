@@ -4,9 +4,7 @@ Run with ``pytest benchmarks/imagenet100/sweep/test_sweep.py``.
 """
 
 import sys
-import types
 from pathlib import Path
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -138,23 +136,50 @@ def test_opencv_transforms_match_pil():
         assert np.abs(difference).mean() < 1.5
 
 
-@pytest.mark.parametrize("name", ["PatchMasking", "IJEPAMasking", "MultiBlockMasking"])
-def test_masks_sampled_on_the_cpu_equal_the_original(name):
-    masking = getattr(patch_masking, name)().train()
+def test_patch_masks_drawn_on_the_cpu_equal_the_original():
+    masking, x = patch_masking.PatchMasking().train(), torch.randn(4, 196, 8)
     forward = type(masking).forward
-    x = torch.randn(4, 196, 8)
-
-    class Elsewhere(torch.Tensor):  # a CPU tensor that claims to be on a device
-        device = types.SimpleNamespace(type="neuron")
-
     torch.manual_seed(0)
     expected = forward(masking, x, 14, 14)
     torch.manual_seed(0)
-    with mock.patch.object(torch.Tensor, "to", lambda self, *_: self):
-        actual = fast._sample_on_cpu(forward)(masking, x.as_subclass(Elsewhere), 14, 14)
+    actual = fast.sample_on_cpu(forward, False)(masking, x, 14, 14)
     assert set(actual) == set(expected)
     for key, value in expected.items():
-        for a, b in zip(
-            *[v if isinstance(v, list) else [v] for v in (actual[key], value)]
-        ):
-            assert torch.equal(a.as_subclass(torch.Tensor), b), key
+        assert torch.equal(actual[key], value), key
+
+
+@pytest.mark.parametrize("name", ["IJEPAMasking", "MultiBlockMasking"])
+def test_block_masks_have_few_sizes(name):
+    masking, x = getattr(patch_masking, name)().train(), torch.randn(4, 196, 8)
+    forward = type(masking).forward
+    original = [forward(masking, x, 14, 14) for _ in range(200)]
+    ours = [fast.sample_on_cpu(forward, True)(masking, x, 14, 14) for _ in range(200)]
+    for key in {"context_idx", "target_idx", "ids_keep"} & set(ours[0]):
+        sizes, before = ([o[key].shape[1] for o in outs] for outs in (ours, original))
+        assert all(s % fast.MASK_STEP == 0 and s > 0 for s in sizes)
+        assert abs(np.mean(sizes) - np.mean(before)) < 8, key
+        assert all(o[key].diff(dim=1).gt(0).all() for o in ours)  # sorted, distinct
+    for out in ours:
+        if "target_idx" in out:
+            mask = out["mask"]
+            assert mask.gather(1, out["target_idx"]).all()
+            assert not mask.gather(1, out["context_idx"]).any()
+        else:
+            assert torch.equal(
+                out["visible"],
+                x.gather(1, out["ids_keep"][:, :, None].expand(-1, -1, 8)),
+            )
+
+
+def test_a_filling_queue_has_few_sizes():
+    from stable_pretraining.callbacks.queues import UnsortedQueue
+
+    queue, sizes = UnsortedQueue(max_length=64, shape=(1,)), []
+    for step in range(20):
+        assert len(fast._recent(queue)) == 0 or step
+        queue.append(torch.arange(4 * step, 4 * step + 4.0)[:, None])
+        recent = fast._recent(queue)
+        sizes.append(len(recent))
+        assert recent.max() == 4 * step + 3  # the latest entry is there
+    assert sizes[:16] == [4, 8, 8, 16, 16, 16, 16, *[32] * 8, 64]
+    assert sizes[16:] == [64] * 4
