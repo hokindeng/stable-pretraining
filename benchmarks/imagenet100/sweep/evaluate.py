@@ -51,6 +51,8 @@ def extract(module, loader, device, autocast=None):
     was_training = module.training
     module.eval()
     tokens = _PatchTokens(module)
+    # Some forward functions log in evaluation too, which Lightning rejects here.
+    module.log = module.log_dict = lambda *args, **kwargs: None
     features, labels = {"embedding": [], "patches": []}, []
     try:
         for batch in loader:
@@ -71,6 +73,7 @@ def extract(module, loader, device, autocast=None):
             labels.append(label)
     finally:
         tokens.remove()
+        del module.log, module.log_dict
         module.train(was_training)
     return {k: torch.cat(v) for k, v in features.items() if v}, torch.cat(labels)
 
