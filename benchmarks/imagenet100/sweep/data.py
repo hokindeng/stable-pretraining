@@ -6,6 +6,7 @@ them through a memory map, so no time goes into JPEG decoding.
 """
 
 import argparse
+import functools
 import io
 import json
 from concurrent.futures import ProcessPoolExecutor
@@ -125,9 +126,34 @@ def _photometric(blur=0.5, solarize=0.2):
 
 
 def _normalize():
+    # Leave uint8 pixels for :func:`to_device`: a quarter of the bytes to collate and
+    # to copy, and normalizing on the CPU would take a quarter of the loading time.
+    from stable_pretraining.data import transforms as T
+
+    return T.ToImage(dtype=torch.uint8, scale=False)
+
+
+@functools.lru_cache(maxsize=None)
+def _statistics(device):
     import stable_pretraining as spt
 
-    return spt.data.transforms.ToImage(**spt.data.static.ImageNet)
+    norm = spt.data.static.ImageNet
+    return [torch.tensor(norm[k]).view(3, 1, 1).to(device) for k in ("mean", "std")]
+
+
+def to_device(batch, device):
+    """Copy a nested batch without waiting for the device; normalize uint8 images."""
+    if isinstance(batch, dict):
+        return {k: to_device(v, device) for k, v in batch.items()}
+    if isinstance(batch, (list, tuple)):
+        return type(batch)(to_device(v, device) for v in batch)
+    if not torch.is_tensor(batch):
+        return batch
+    batch = batch.to(device, non_blocking=True)
+    if batch.dtype != torch.uint8:
+        return batch
+    mean, std = _statistics(device)
+    return (batch.float() / 255 - mean) / std
 
 
 def _view(size=224, scale=(0.08, 1.0), extra=()):
@@ -261,13 +287,19 @@ TRAIN_TRANSFORMS = {
 }
 
 
-def eval_transform(layout="one"):
-    """Center crop; CMC gets the same crop as Lab views."""
+def eval_transform(layout="one", normalize=False):
+    """Center crop; CMC gets the same crop as Lab views.
+
+    ``normalize`` returns floats, for code that does not call :func:`to_device`.
+    """
+    import stable_pretraining as spt
     from stable_pretraining.data import transforms as T
 
     crop = T.CenterCrop((224, 224))
     if layout == "lab":
         return T.Compose(crop, T.ToImage(), T.RGBToLabViews())
+    if normalize:
+        return T.Compose(crop, T.ToImage(**spt.data.static.ImageNet))
     return T.Compose(crop, _normalize())
 
 

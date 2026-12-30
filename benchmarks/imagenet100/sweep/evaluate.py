@@ -13,7 +13,7 @@ on images held out of the training split. Validation accuracy is only reported.
 import torch
 import torch.nn.functional as F
 
-from data import NUM_CLASSES
+from data import NUM_CLASSES, to_device
 
 WEIGHT_DECAYS = (1e-6, 1e-5, 1e-4, 1e-3)
 
@@ -52,6 +52,7 @@ def extract(module, loader, device, autocast=None):
     module.eval()
     tokens = _PatchTokens(module)
     # Some forward functions log in evaluation too, which Lightning rejects here.
+    saved = {k: module.__dict__.get(k) for k in ("log", "log_dict")}
     module.log = module.log_dict = lambda *args, **kwargs: None
     features, labels = {"embedding": [], "patches": []}, []
     try:
@@ -60,7 +61,7 @@ def extract(module, loader, device, autocast=None):
             label = views[0]["label"]
             n, pad = len(label), loader.batch_size - len(label)
             views = [
-                {"image": F.pad(v["image"], (0, 0) * 3 + (0, pad)).to(device)}
+                {"image": to_device(F.pad(v["image"], (0, 0) * 3 + (0, pad)), device)}
                 for v in views
             ]
             inputs = {"views": views} if "views" in batch else views[0]
@@ -73,7 +74,11 @@ def extract(module, loader, device, autocast=None):
             labels.append(label)
     finally:
         tokens.remove()
-        del module.log, module.log_dict
+        for name, value in saved.items():
+            if value is None:
+                delattr(module, name)
+            else:
+                setattr(module, name, value)
         module.train(was_training)
     return {k: torch.cat(v) for k, v in features.items() if v}, torch.cat(labels)
 

@@ -9,6 +9,7 @@ a finished run exits at once.
 
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
@@ -17,8 +18,15 @@ import numpy as np
 import torch
 
 import stable_pretraining as spt
-from data import TRAIN_TRANSFORMS, PixelDataset, eval_transform, per_class_indices
+from data import (
+    TRAIN_TRANSFORMS,
+    PixelDataset,
+    eval_transform,
+    per_class_indices,
+    to_device,
+)
 from evaluate import extract, score
+from fast import quiet_callbacks, remove_waits
 from recipes import RECIPES
 
 BASE_BATCH = 256
@@ -83,6 +91,7 @@ def build(args, steps, dataset_size):
                 if args.weight_decay is None
                 else args.weight_decay,
                 "betas": recipe.betas,
+                "fused": True,  # one operation instead of several per parameter list
             },
             "scheduler": {
                 "type": "LinearWarmupCosineAnnealing",
@@ -161,6 +170,9 @@ class Curve(pl.Callback):
         ]
         return score(*features, tune=full)
 
+    def on_train_start(self, trainer, module):
+        quiet_callbacks(trainer)
+
     def on_train_epoch_start(self, trainer, module):
         self.start, self.steps, self.losses = time.time(), 0, []
 
@@ -171,8 +183,10 @@ class Curve(pl.Callback):
             self.losses.append(float(loss.detach()))
             if not np.isfinite(self.losses[-1]):
                 raise FloatingPointError(f"loss is {self.losses[-1]}")
-        if self.steps == 5:
-            self.warm = time.time()
+        # Time from step 50, right after a sync, when the run is long enough. The first
+        # steps compile, and queued work would otherwise count as done.
+        if self.steps in (5, 50):
+            self.warm, self.warm_steps = time.time(), self.steps
 
     def on_train_epoch_end(self, trainer, module):
         if not trainer.is_global_zero:
@@ -186,9 +200,12 @@ class Curve(pl.Callback):
             "loss": self.losses[-1] if self.losses else None,
             "seconds": round(now - self.start, 1),
         }
-        if self.steps > 10:
+        if self.steps > 10 and self.steps != 50:
             row["images_per_second"] = round(
-                (self.steps - 5) * self.args.batch_size / (now - self.warm), 1
+                (self.steps - self.warm_steps)
+                * self.args.batch_size
+                / (now - self.warm),
+                1,
             )
         last = epoch == trainer.max_epochs
         if epoch % self.args.eval_every == 0 and not last:
@@ -306,7 +323,7 @@ def main(argv=None):
         from stable_pretraining.methods.pcl import PCLClusteringCallback
 
         clustering = torch.utils.data.DataLoader(
-            PixelDataset(args.data, "train", eval_transform()),
+            PixelDataset(args.data, "train", eval_transform(normalize=True)),
             batch_size=args.eval_batch,
             num_workers=args.workers,
             collate_fn=pcl_collate,
@@ -328,6 +345,8 @@ def main(argv=None):
         weights_only=False,
         compile=False,
     )
+    module.transfer_batch_to_device = lambda batch, device, _: to_device(batch, device)
+    remove_waits(module, trainer)
     start = time.time()
     manager()
     if trainer.interrupted or trainer.current_epoch < args.epochs:
@@ -355,6 +374,11 @@ def main(argv=None):
         tmp.write_text(json.dumps(final, indent=1))
         tmp.rename(result)
         print(json.dumps(final), flush=True)
+    else:
+        # Rank 0 may use the compile service of this process while it evaluates.
+        parent = os.getppid()
+        while not result.exists() and os.getppid() == parent:
+            time.sleep(1)
 
 
 if __name__ == "__main__":

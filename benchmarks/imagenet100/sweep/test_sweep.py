@@ -9,11 +9,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import fast  # noqa: E402
 import stable_pretraining as spt  # noqa: E402
-from data import per_class_indices  # noqa: E402
+from data import eval_transform, per_class_indices, to_device  # noqa: E402
 from evaluate import extract, score  # noqa: E402
 from launch import assign  # noqa: E402
 from recipes import NOT_IMAGE_ONLY, RECIPES  # noqa: E402
@@ -91,3 +93,26 @@ def test_assign_is_complete_and_keeps_dependencies_together(machines):
     for methods in plan:
         for method in methods:
             assert RECIPES[method].needs in (None, *methods)
+
+
+def test_normalizing_on_the_device_matches_the_transform():
+    image = Image.fromarray(
+        np.random.default_rng(0).integers(0, 256, (260, 300, 3), np.uint8)
+    )
+    raw = eval_transform()({"image": image})
+    expected = eval_transform(normalize=True)({"image": image})["image"]
+    assert raw["image"].dtype == torch.uint8
+    torch.testing.assert_close(to_device(raw, "cpu")["image"], expected)
+
+
+@pytest.mark.parametrize("mode", ["bilinear", "bicubic"])
+@pytest.mark.parametrize("antialias", [False, True])
+@pytest.mark.parametrize("size", [(6, 6), (20, 9), 28])
+def test_resize_by_matrix_matches_interpolate(mode, antialias, size):
+    x = torch.randn(2, 5, 14, 14, requires_grad=True)
+    kwargs = dict(size=size, mode=mode, antialias=antialias)
+    expected = torch.nn.functional.interpolate(x, **kwargs)
+    actual = fast.interpolate(x, **kwargs)
+    torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+    grads = [torch.autograd.grad(y.square().sum(), x)[0] for y in (actual, expected)]
+    torch.testing.assert_close(*grads, atol=1e-4, rtol=1e-4)
