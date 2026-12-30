@@ -74,7 +74,7 @@ RECIPES: dict[str, Recipe] = {
     "CorInfoMax": Recipe(),
     "CPLearn": Recipe(),
     "DCL": Recipe(),
-    "DenseCL": Recipe(),
+    "DenseCL": Recipe(kwargs=dict(queue_length=8192)),
     "DirectCLR": Recipe(
         kwargs=dict(subspace_dim=128), note="subspace 128 of 384 dimensions"
     ),
