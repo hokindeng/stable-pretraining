@@ -4,7 +4,9 @@ Run with ``pytest benchmarks/imagenet100/sweep/test_sweep.py``.
 """
 
 import sys
+import types
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -19,6 +21,7 @@ import stable_pretraining as spt  # noqa: E402
 from data import eval_transform, per_class_indices, to_device  # noqa: E402
 from evaluate import extract, score  # noqa: E402
 from launch import assign  # noqa: E402
+from stable_pretraining.backbone import patch_masking  # noqa: E402
 from recipes import NOT_IMAGE_ONLY, RECIPES  # noqa: E402
 
 
@@ -133,3 +136,25 @@ def test_opencv_transforms_match_pil():
     for ours, reference in pairs:
         difference = np.asarray(ours).astype(int) - np.asarray(reference)
         assert np.abs(difference).mean() < 1.5
+
+
+@pytest.mark.parametrize("name", ["PatchMasking", "IJEPAMasking", "MultiBlockMasking"])
+def test_masks_sampled_on_the_cpu_equal_the_original(name):
+    masking = getattr(patch_masking, name)().train()
+    forward = type(masking).forward
+    x = torch.randn(4, 196, 8)
+
+    class Elsewhere(torch.Tensor):  # a CPU tensor that claims to be on a device
+        device = types.SimpleNamespace(type="neuron")
+
+    torch.manual_seed(0)
+    expected = forward(masking, x, 14, 14)
+    torch.manual_seed(0)
+    with mock.patch.object(torch.Tensor, "to", lambda self, *_: self):
+        actual = fast._sample_on_cpu(forward)(masking, x.as_subclass(Elsewhere), 14, 14)
+    assert set(actual) == set(expected)
+    for key, value in expected.items():
+        for a, b in zip(
+            *[v if isinstance(v, list) else [v] for v in (actual[key], value)]
+        ):
+            assert torch.equal(a.as_subclass(torch.Tensor), b), key

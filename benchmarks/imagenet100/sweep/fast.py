@@ -94,8 +94,38 @@ def use_opencv():
     )
 
 
+def _sample_on_cpu(forward):
+    """Let a masking module draw its masks on the CPU and copy the result.
+
+    The samplers read values back and handle images one by one. Same distribution,
+    other random numbers.
+    """
+
+    @functools.wraps(forward)
+    def wrapped(self, x, grid_h, grid_w):
+        if not self.training or x.device.type == "cpu" or x.dim() != 3:
+            return forward(self, x, grid_h, grid_w)
+        out = forward(self, torch.zeros(*x.shape[:2], 1), grid_h, grid_w)
+        fields = {
+            k: [m.to(x.device) for m in v] if isinstance(v, list) else v.to(x.device)
+            for k, v in out.items()
+        }
+        if "visible" in fields:
+            keep = fields["ids_keep"].unsqueeze(-1).expand(-1, -1, x.shape[2])
+            fields["visible"] = torch.gather(x, 1, keep)
+        return type(out)(**fields)
+
+    return wrapped
+
+
 def remove_waits(module, trainer):
     """Apply to a module and its trainer before ``fit``."""
+    from stable_pretraining.backbone import patch_masking
+
+    for name in ("PatchMasking", "IJEPAMasking", "MultiBlockMasking"):
+        cls = getattr(patch_masking, name)
+        if not hasattr(cls.forward, "__wrapped__"):
+            cls.forward = _sample_on_cpu(cls.forward)
     F.interpolate = interpolate  # the CPU resizes position embeddings otherwise
     # BatchNorm's int64 step counter goes through the host, once per layer and step.
     # Only a cumulative average (momentum=None) reads it.
