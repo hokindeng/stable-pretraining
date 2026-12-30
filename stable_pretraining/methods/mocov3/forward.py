@@ -5,7 +5,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from stable_pretraining.methods._common import _get_views_list
+from stable_pretraining.methods._common import _embed_views, _get_views_list
 from stable_pretraining.utils import all_gather
 
 __all__ = ["mocov3"]
@@ -90,8 +90,7 @@ def mocov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         return out
 
     # Student path (gradients)
-    s1 = self.backbone.forward_student(view1)
-    s2 = self.backbone.forward_student(view2)
+    s1, s2 = _embed_views(self.backbone.forward_student, [view1, view2])
     zp1 = self.projector.forward_student(s1)
     zp2 = self.projector.forward_student(s2)
     p1 = self.predictor(zp1)
@@ -99,8 +98,7 @@ def mocov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
 
     # Teacher (no grad)
     with torch.no_grad():
-        t1 = self.backbone.forward_teacher(view1)
-        t2 = self.backbone.forward_teacher(view2)
+        t1, t2 = _embed_views(self.backbone.forward_teacher, [view1, view2])
         zt1 = self.projector.forward_teacher(t1)
         zt2 = self.projector.forward_teacher(t2)
 

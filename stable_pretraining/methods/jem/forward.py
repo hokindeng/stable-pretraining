@@ -1,6 +1,7 @@
 """JEM forward function."""
 
 import math
+from itertools import groupby
 from typing import Any
 
 import torch
@@ -156,24 +157,38 @@ def jem(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
     teacher_rows, teacher_columns = (
         size // patch for size in teacher_view["image"].shape[-2:]
     )
-    alignment = global_term = structure = 0.0
+    masks = []
     for view in views.values():
         images = view["image"]
         rows, columns = (size // patch for size in images.shape[-2:])
         full = (rows, columns) == (teacher_rows, teacher_columns)
         ratio = self.global_mask_ratio if full else self.local_mask_ratio
         masked = _jem_mask(len(images), rows, columns, ratio, blocks=full)
-        masked = masked.to(images.device) & (
-            torch.rand(len(images), 1, device=images.device) < self.mask_probability
-        )
-        student = _jem_features(
-            self.backbone.student,
-            images,
-            set(self.target_layers),
-            masked,
-            self.mask_token,
+        masks.append(
+            masked.to(images.device)
+            & (torch.rand(len(images), 1, device=images.device) < self.mask_probability)
         )
 
+    # Neighbouring views of one size go through the encoder as one batch.
+    students = []
+    for _, group in groupby(
+        zip(views.values(), masks), key=lambda pair: pair[0]["image"].shape
+    ):
+        group = list(group)
+        features = _jem_features(
+            self.backbone.student,
+            torch.cat([view["image"] for view, _ in group]),
+            set(self.target_layers),
+            torch.cat([masked for _, masked in group]),
+            self.mask_token,
+        )
+        chunks = {layer: x.chunk(len(group)) for layer, x in features.items()}
+        students += [{k: x[i] for k, x in chunks.items()} for i in range(len(group))]
+
+    alignment = global_term = structure = 0.0
+    for view, masked, student in zip(views.values(), masks, students):
+        images = view["image"]
+        rows, columns = (size // patch for size in images.shape[-2:])
         shift = view["offset"] - teacher_view["offset"]
         row = shift[:, :1] + torch.arange(rows, device=images.device)
         column = shift[:, 1:] + torch.arange(columns, device=images.device)

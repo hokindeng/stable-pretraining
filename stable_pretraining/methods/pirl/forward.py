@@ -5,7 +5,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from stable_pretraining.methods._common import _get_views_list
+from stable_pretraining.methods._common import _embed_views, _get_views_list
 
 __all__ = ["pirl"]
 
@@ -113,8 +113,7 @@ def pirl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
 
     jigsaw = _shuffle_patches(images, grid=self.jigsaw_grid)
 
-    h_img = self.backbone(images)
-    h_jig = self.backbone(jigsaw)
+    h_img, h_jig = _embed_views(self.backbone, [images, jigsaw])
     out["embedding"] = h_img
     z_img = F.normalize(self.proj_image(h_img), dim=-1)
     z_jig = F.normalize(self.proj_jigsaw(h_jig), dim=-1)
