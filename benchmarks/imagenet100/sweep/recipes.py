@@ -182,9 +182,10 @@ RECIPES: dict[str, Recipe] = {
     ),
     "LFR": Recipe(
         views="one",
+        kwargs=dict(num_projectors=6),  # the paper's choice beyond CIFAR-10
         unused_parameters=True,
         own_optim=True,
-        note="trains the encoder in 1 of 6 epochs, as in the paper",
+        note="6 projectors; trains the encoder in 1 of 6 epochs, as in the paper",
     ),
     "LocalDIM": Recipe(views="one_strong", backbone="resnet18", note="ResNet-18"),
     "MAE": Recipe(

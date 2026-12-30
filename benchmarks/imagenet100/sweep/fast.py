@@ -190,6 +190,27 @@ def _randperm_on_cpu(*args, device=None, **kwargs):
     return order if device is None else order.to(device, non_blocking=True)
 
 
+def _rotate(x, coords, freqs):
+    from stable_pretraining.backbone.capi import rotate_half
+
+    angle = coords @ freqs
+    return x * angle.cos() + rotate_half(x) * angle.sin()
+
+
+@functools.lru_cache(maxsize=None)
+def _compiled_rotate():
+    return torch.compile(_rotate, backend="neuron")
+
+
+def rotary(self, x, coords):
+    """CAPI's rotary embedding as one compiled operation on Neuron.
+
+    One at a time, its small operations took 40% of a training step.
+    """
+    rotate = _compiled_rotate() if x.device.type == "neuron" else _rotate
+    return rotate(x, coords, self.freqs)
+
+
 def remove_waits(module, trainer):
     """Apply to a module and its trainer before ``fit``."""
     from stable_pretraining.backbone import patch_masking
@@ -207,6 +228,10 @@ def remove_waits(module, trainer):
     # TiCo's covariance is the one training state that no method code synchronizes.
     if type(module).__name__ != "TiCO" and hasattr(trainer.strategy, "_ddp_kwargs"):
         trainer.strategy._ddp_kwargs["broadcast_buffers"] = False
+    if type(module).__name__ == "CAPI":
+        from stable_pretraining.backbone.capi import Rope
+
+        Rope.forward = rotary
     F.max_pool2d = max_pool2d
     F.interpolate = interpolate  # the CPU resizes position embeddings otherwise
     # BatchNorm's int64 step counter goes through the host, once per layer and step.
