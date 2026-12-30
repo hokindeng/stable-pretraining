@@ -157,16 +157,27 @@ def _recent(queue):
     return queue.out[end - (1 << end.bit_length() >> 1) : end]
 
 
+_randperm = torch.randperm
+
+
+def _randperm_on_cpu(*args, device=None, **kwargs):
+    """Draw on the CPU: the device sorts random numbers, and the host waits for it."""
+    order = _randperm(*args, **kwargs)
+    return order if device is None else order.to(device, non_blocking=True)
+
+
 def remove_waits(module, trainer):
     """Apply to a module and its trainer before ``fit``."""
     from stable_pretraining.backbone import patch_masking
-    from stable_pretraining.callbacks.queues import UnsortedQueue
+    from stable_pretraining.callbacks.queues import OrderedQueue, UnsortedQueue
 
     for name, multiple in MASKINGS.items():
         cls = getattr(patch_masking, name)
         if not hasattr(cls.forward, "__wrapped__"):
             cls.forward = sample_on_cpu(cls.forward, multiple)
-    UnsortedQueue.get = _recent
+    # The methods use a queue as a set, so its order, a sort per step, is not needed.
+    UnsortedQueue.get = OrderedQueue.get = _recent
+    torch.randperm = _randperm_on_cpu
     # DDP copies rank 0's buffers to the other ranks before each forward, which also
     # makes every counter below stale. Rank 0, which evaluates, is not affected.
     # TiCo's covariance is the one training state that no method code synchronizes.
