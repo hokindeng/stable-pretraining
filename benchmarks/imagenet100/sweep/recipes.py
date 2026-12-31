@@ -111,10 +111,7 @@ RECIPES: dict[str, Recipe] = {
     "VICRegL": Recipe(),
     "WMSE": Recipe(lr=2e-3, weight_decay=1e-6),
     # --- two views, packed differently ---------------------------------------
-    "CMC": Recipe(
-        views="lab",
-        note="two ViT-S/16, one per color space; memory bank as in the paper",
-    ),
+    "CMC": Recipe(views="lab", note="two ViT-S/16, one per color space"),
     "EquiMod": Recipe(views="equimod"),
     "IWM": Recipe(
         views="iwm",

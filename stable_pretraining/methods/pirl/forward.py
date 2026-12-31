@@ -5,13 +5,8 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from stable_pretraining.methods._common import (
-    _bank_nce,
-    _draw_negatives,
-    _embed_views,
-    _get_views_list,
-    _update_bank,
-)
+from stable_pretraining.methods._common import _embed_views, _get_views_list
+from stable_pretraining.utils import all_gather
 
 __all__ = ["pirl"]
 
@@ -48,14 +43,32 @@ def _shuffle_patches(images: torch.Tensor, grid: int = 4) -> torch.Tensor:
 
 
 def _memory_nce(self, z_img, z_jig, idx):
-    """Eq. 5 of the paper: both views against the image's slot in the memory."""
-    positive = self.memory.index_select(0, idx)
-    negatives = _draw_negatives(self.memory, self.memory_negatives)
-    loss = self.lambda_pirl * _bank_nce(z_jig, positive, negatives, self.temperature)
-    loss = loss + (1 - self.lambda_pirl) * _bank_nce(
-        z_img, positive, negatives, self.temperature
-    )
-    _update_bank(self.memory, idx, z_img, self.memory_momentum)
+    """Eq. 5 of the paper: both views against the image's slot in the memory.
+
+    The positive ``m_I`` and the negatives are equally old, so telling fresh
+    from stale features does not help, and ``m_I`` comes from another crop of the
+    image. The slots of the global batch move after the loss is computed.
+    """
+    z_img, z_jig = z_img.float(), z_jig.float()
+    with torch.no_grad():
+        positive = self.memory.index_select(0, idx)
+        # Drawn on the CPU, as the shapes and values are needed only once.
+        drawn = torch.randint(len(self.memory), (self.memory_negatives,))
+        negatives = self.memory.index_select(0, drawn.to(idx.device))
+
+    def nce(z):
+        pos = (z * positive).sum(dim=-1, keepdim=True)
+        logits = torch.cat([pos, z @ negatives.T], dim=1) / self.temperature
+        target = torch.zeros(len(z), dtype=torch.long, device=z.device)
+        return F.cross_entropy(logits, target)
+
+    loss = self.lambda_pirl * nce(z_jig) + (1 - self.lambda_pirl) * nce(z_img)
+    with torch.no_grad():
+        slots = torch.cat(all_gather(idx))
+        fresh = torch.cat(all_gather(z_img.detach().contiguous()))
+        momentum = self.memory_momentum
+        moved = momentum * self.memory.index_select(0, slots) + (1 - momentum) * fresh
+        self.memory.index_copy_(0, slots, F.normalize(moved, dim=-1))
     return loss
 
 

@@ -13,7 +13,6 @@ from unittest.mock import Mock
 import lightning as pl
 import pytest
 import torch
-import torch.nn.functional as F
 from PIL import Image
 
 import stable_pretraining as spt
@@ -531,65 +530,3 @@ class TestCMCThroughManager:
         # Training continued from where the checkpoint left off (global_step
         # did not reset to 0 and restart from epoch 0).
         assert resumed_trainer.global_step > step_after_first_run
-
-
-# ---------------------------------------------------------------------------
-# Memory bank with one slot per training image
-# ---------------------------------------------------------------------------
-
-
-def _bank_model():
-    encoders = tuple(
-        torch.nn.Sequential(
-            torch.nn.AdaptiveAvgPool2d(4),
-            torch.nn.Flatten(),
-            torch.nn.Linear(16 * c, 8),
-        )
-        for c in (1, 2)
-    )
-    return M.CMC(
-        encoders,
-        projector_dims=(6,),
-        temperature=0.2,
-        memory_size=10,
-        memory_negatives=5,
-    ).train()
-
-
-def test_memory_bank_contrasts_each_view_with_the_other_and_moves_the_batch_slots():
-    model = _bank_model()
-    assert not hasattr(model, "queue_l")
-    idx = torch.tensor([7, 0, 3])
-    l_view, ab_view = torch.randn(3, 1, 32, 32), torch.randn(3, 2, 32, 32)
-    views = [{"image": x, "sample_idx": idx} for x in (l_view, ab_view)]
-    before = {"l": model.memory_l.clone(), "ab": model.memory_ab.clone()}
-
-    torch.manual_seed(5)
-    out = model({"views": views}, stage="fit")
-    torch.manual_seed(5)
-    z = {
-        "l": F.normalize(model.projector_l(model.backbone_l(l_view)), dim=-1),
-        "ab": F.normalize(model.projector_ab(model.backbone_ab(ab_view)), dim=-1),
-    }
-    losses = []
-    for view, other in (("l", "ab"), ("ab", "l")):
-        negatives = before[other][torch.randint(10, (5,))]
-        positive = (z[view] * before[other][idx]).sum(-1, keepdim=True)
-        logits = torch.cat([positive, z[view] @ negatives.T], 1) / 0.2
-        losses.append(-torch.log_softmax(logits, dim=1)[:, 0].mean())
-    torch.testing.assert_close(out["loss"], sum(losses) / 2)
-
-    for view, bank in (("l", model.memory_l), ("ab", model.memory_ab)):
-        expected = before[view].clone()
-        expected[idx] = F.normalize(
-            0.5 * expected[idx] + 0.5 * z[view].detach(), dim=-1
-        )
-        torch.testing.assert_close(bank, expected)
-    out["loss"].backward()
-    assert model.projector_l[0].weight.grad.abs().sum() > 0
-
-
-def test_memory_bank_needs_sample_indices():
-    views = [{"image": torch.randn(3, c, 32, 32)} for c in (1, 2)]
-    with pytest.raises(ValueError, match="sample_idx"):
-        _bank_model()({"views": views}, stage="fit")

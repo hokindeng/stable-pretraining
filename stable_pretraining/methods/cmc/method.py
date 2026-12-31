@@ -28,7 +28,6 @@ from stable_pretraining.backbone import from_timm
 from stable_pretraining.callbacks.queues import UnsortedQueue
 from stable_pretraining.losses import CLIPLoss
 from stable_pretraining.methods._base import Method, MethodOutput, trains_when
-from stable_pretraining.methods._common import _new_bank
 
 from .forward import cmc
 from .meta import META
@@ -133,12 +132,6 @@ class CMC(Method):
         projections used as extra negatives (the paper samples 16384
         negatives). ``0`` disables it, leaving only the in-batch/cross-GPU
         negatives.
-    :param memory_size: Number of training images. If given, the paper's memory
-        bank with one slot per image and view replaces the queue and the in-batch
-        negatives; the views must then carry ``"sample_idx"``. Recommended when
-        training collapses with the queue.
-    :param memory_negatives: Slots drawn as negatives at each step.
-    :param memory_momentum: Weight of the old slot when it is updated.
     :param low_resolution: Adapt first conv for 32x32 inputs (CIFAR-style).
     :param pretrained: Load pretrained timm weights for the encoders.
 
@@ -173,9 +166,6 @@ class CMC(Method):
         projector_dims: Sequence[int] = (128,),
         temperature: float = 0.07,
         queue_length: int = 16384,
-        memory_size: Optional[int] = None,
-        memory_negatives: int = 16384,
-        memory_momentum: float = 0.5,
         low_resolution: bool = False,
         pretrained: bool = False,
     ):
@@ -205,12 +195,7 @@ class CMC(Method):
         self.cmc_loss = CLIPLoss(temperature=temperature)
 
         projector_dim = list(projector_dims)[-1]
-        self.memory_negatives = memory_negatives
-        self.memory_momentum = memory_momentum
-        if memory_size is not None:
-            self.register_buffer("memory_l", _new_bank(memory_size, projector_dim))
-            self.register_buffer("memory_ab", _new_bank(memory_size, projector_dim))
-        elif queue_length > 0:
+        if queue_length > 0:
             self.queue_l = UnsortedQueue(
                 max_length=queue_length, shape=(projector_dim,)
             )
