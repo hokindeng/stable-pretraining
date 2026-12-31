@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from timm.models.vision_transformer import VisionTransformer
 
-from stable_pretraining.methods import DINOv2, DINOv3
+from stable_pretraining.methods import DINOv2, DINOv3, iBOT
 from stable_pretraining.methods._common import _teacher_temperature
 
 from .smoke import _images, _vit
@@ -13,8 +14,13 @@ from .smoke import _images, _vit
 
 def _build(cls, **kwargs):
     torch.manual_seed(0)
+    vit = _vit()
+    if cls is iBOT:  # no local crops: a fixed image size
+        vit = VisionTransformer(
+            img_size=32, patch_size=8, embed_dim=24, depth=1, num_heads=3, num_classes=0
+        )
     return cls(
-        encoder_name=_vit(),
+        encoder_name=vit,
         projector_hidden_dim=16,
         projector_bottleneck_dim=8,
         n_cls_prototypes=16,
@@ -24,7 +30,7 @@ def _build(cls, **kwargs):
     )
 
 
-@pytest.mark.parametrize("cls", [DINOv2, DINOv3])
+@pytest.mark.parametrize("cls", [DINOv2, DINOv3, iBOT])
 def test_unit_prototypes_give_cosines(cls):
     model = _build(cls, unit_prototypes=True)
     for head in (model.cls_head, model.patch_head):

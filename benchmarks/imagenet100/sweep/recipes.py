@@ -60,10 +60,13 @@ class Recipe:
     note: str = ""
 
 
-_DINO_HEADS = dict(n_cls_prototypes=8192, n_patch_prototypes=2048)
-# As in the official code. Without both, the CLS loss stayed at ln(8192) for 24 epochs.
-_DINOV2 = dict(
-    unit_prototypes=True, warmup_epochs_temperature_teacher=10, **_DINO_HEADS
+# As in the official code: prototypes of unit length, and a warmup of the teacher's
+# temperature. Without both, DINOv2's CLS loss stayed at ln(8192) for 30 epochs.
+_DINO_HEADS = dict(
+    n_cls_prototypes=8192,
+    n_patch_prototypes=2048,
+    unit_prototypes=True,
+    warmup_epochs_temperature_teacher=10,
 )
 
 RECIPES: dict[str, Recipe] = {
@@ -137,11 +140,11 @@ RECIPES: dict[str, Recipe] = {
             warmup_epochs_temperature_teacher=10,
         ),
     ),
-    "DINOv2": Recipe(views="crops_2_6", kwargs=_DINOV2),
-    "DINOv3": Recipe(views="crops_2_6", kwargs=_DINOV2),
+    "DINOv2": Recipe(views="crops_2_6", kwargs=_DINO_HEADS),
+    "DINOv3": Recipe(views="crops_2_6", kwargs=_DINO_HEADS),
     "iBOT": Recipe(
         views="crops_2_0",
-        kwargs=dict(warmup_epochs_temperature_teacher=10, **_DINO_HEADS),
+        kwargs=_DINO_HEADS,
     ),
     "SimDINOv2": Recipe(views="crops_2_6", kwargs=dict(ema_decay_start=0.996)),
     "SwAV": Recipe(views="crops_2_4"),

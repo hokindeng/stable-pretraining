@@ -15,7 +15,7 @@ from typing import Union
 import torch
 import torch.nn as nn
 
-from stable_pretraining.backbone import L2Norm, TeacherStudentWrapper
+from stable_pretraining.backbone import L2Norm, TeacherStudentWrapper, UnitPrototypes
 from stable_pretraining.losses import DINOv1Loss, iBOTPatchLoss
 from stable_pretraining.methods._base import Method, MethodOutput, multi_crop
 
@@ -30,7 +30,11 @@ iBOTOutput = MethodOutput
 
 
 def _ibot_head(
-    in_dim: int, hidden_dim: int, bottleneck_dim: int, n_prototypes: int
+    in_dim: int,
+    hidden_dim: int,
+    bottleneck_dim: int,
+    n_prototypes: int,
+    unit_prototypes: bool = False,
 ) -> nn.Module:
     """Shared head for both CLS and patch prototypes."""
     return nn.Sequential(
@@ -40,7 +44,9 @@ def _ibot_head(
         nn.GELU(),
         nn.Linear(hidden_dim, bottleneck_dim),
         L2Norm(),
-        nn.Linear(bottleneck_dim, n_prototypes, bias=False),
+        UnitPrototypes(bottleneck_dim, n_prototypes)
+        if unit_prototypes
+        else nn.Linear(bottleneck_dim, n_prototypes, bias=False),
     )
 
 
@@ -72,6 +78,8 @@ class iBOT(Method):
     :param ema_decay_end: Final EMA (default 1.0).
     :param image_size: Input size (default 224).
     :param pretrained: Load pretrained timm weights.
+    :param unit_prototypes: Keep every prototype at unit length, as the official
+        heads do (default False).
 
     Example::
 
@@ -106,6 +114,7 @@ class iBOT(Method):
         ema_decay_end: float = 1.0,
         image_size: int = 224,
         pretrained: bool = False,
+        unit_prototypes: bool = False,
     ):
         super().__init__()
 
@@ -142,6 +151,7 @@ class iBOT(Method):
                 projector_hidden_dim,
                 projector_bottleneck_dim,
                 n_cls_prototypes,
+                unit_prototypes,
             ),
             warm_init=True,
             base_ema_coefficient=ema_decay_start,
@@ -153,6 +163,7 @@ class iBOT(Method):
                 projector_hidden_dim,
                 projector_bottleneck_dim,
                 n_patch_prototypes,
+                unit_prototypes,
             ),
             warm_init=True,
             base_ema_coefficient=ema_decay_start,
