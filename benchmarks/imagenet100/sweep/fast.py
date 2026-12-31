@@ -261,8 +261,8 @@ def remove_waits(module, trainer):
     torch.randperm = _randperm_on_cpu
     # DDP copies rank 0's buffers to the other ranks before each forward, which also
     # makes every counter below stale. Rank 0, which evaluates, is not affected.
-    # TiCo's covariance is the one training state that no method code synchronizes.
-    if type(module).__name__ != "TiCO" and hasattr(trainer.strategy, "_ddp_kwargs"):
+    # TiCo's covariance then follows each rank's own batches, as its docstring says.
+    if hasattr(trainer.strategy, "_ddp_kwargs"):
         trainer.strategy._ddp_kwargs["broadcast_buffers"] = False
     if type(module).__name__ == "CAPI":
         from stable_pretraining.backbone.capi import Rope
