@@ -19,7 +19,7 @@ from typing import Sequence, Union
 import torch
 import torch.nn as nn
 
-from stable_pretraining.backbone import from_timm
+from stable_pretraining.backbone import TeacherStudentWrapper, from_timm
 from stable_pretraining.methods._base import Method, MethodOutput
 
 from .forward import tico
@@ -54,6 +54,19 @@ class TiCO(Method):
         paper used a sweep around 16-20).
     :param low_resolution: Adapt first conv for low-res input.
     :param pretrained: Load pretrained timm weights.
+    :param momentum_encoder: Embed the second view with an exponential moving
+        average of the network, as in Algorithm 1 of the paper (default
+        ``False``: one network embeds both views). A ViT-S/16 collapsed after 30
+        epochs on ImageNet-100 without it. The paper's ``rho=8`` weighs the
+        covariance against ``-cos``; the invariance term here is ``2 - 2 cos``,
+        so the same balance is ``rho=16``.
+    :param ema_decay_start: Initial decay of the momentum encoder (paper: 0.99).
+    :param ema_decay_end: Final decay of the momentum encoder (paper: 1.0).
+
+    Note:
+        With ``momentum_encoder=True``, use
+        :class:`~stable_pretraining.callbacks.TeacherStudentCallback` to update
+        the momentum encoder during training.
 
     Example::
 
@@ -76,6 +89,9 @@ class TiCO(Method):
         rho: float = 20.0,
         low_resolution: bool = False,
         pretrained: bool = False,
+        momentum_encoder: bool = False,
+        ema_decay_start: float = 0.99,
+        ema_decay_end: float = 1.0,
     ):
         super().__init__()
         if isinstance(encoder_name, str):
@@ -96,5 +112,14 @@ class TiCO(Method):
 
         proj_hidden, proj_out = projector_dims
         self.projector = _projector(embed_dim, proj_hidden, proj_out)
+        self.momentum_encoder = momentum_encoder
+        if momentum_encoder:
+            ema = dict(
+                warm_init=True,
+                base_ema_coefficient=ema_decay_start,
+                final_ema_coefficient=ema_decay_end,
+            )
+            self.backbone = TeacherStudentWrapper(self.backbone, **ema)
+            self.projector = TeacherStudentWrapper(self.projector, **ema)
         # EMA covariance buffer (D x D)
         self.register_buffer("C", torch.zeros(proj_out, proj_out))

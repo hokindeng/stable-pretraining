@@ -153,3 +153,44 @@ def test_composable_module_matches_the_class():
     for key in ("loss", "embedding", "label"):
         torch.testing.assert_close(got[key], expected[key], rtol=0, atol=0)
     torch.testing.assert_close(module.C, reference.C, rtol=0, atol=0)
+
+
+def test_momentum_encoder_matches_algorithm_1_of_the_paper():
+    model = _model(beta=0.8, rho=16.0, momentum_encoder=True).double().train()
+    # make the teacher differ from the student
+    with torch.no_grad():
+        for p in model.backbone.teacher.parameters():
+            p.mul_(1.1)
+    model.C.copy_(torch.eye(8, dtype=torch.float64) * 0.1)
+    before = model.C.clone()
+    v1, v2 = _views(torch.float64)
+    reference = copy.deepcopy(model)
+
+    out = model(v1, v2)
+    out.loss.backward()
+
+    z1 = F.normalize(reference.projector.student(reference.backbone.student(v1)), dim=1)
+    with torch.no_grad():
+        z2 = reference.projector.teacher(reference.backbone.teacher(v2))
+        z2 = F.normalize(z2, dim=1)
+    cov = 0.8 * before + 0.2 * z1.T @ z1 / B
+    paper = -(z1 * z2).sum(1).mean() + 8.0 * ((z1 @ cov) * z1).sum(1).mean()
+    (2 * paper).backward()
+
+    # single precision: the covariance statistics are accumulated in float32
+    torch.testing.assert_close(out.loss, 2 + 2 * paper, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(model.C, cov.detach(), rtol=1e-6, atol=1e-6)
+    for part in ("backbone", "projector"):
+        got, want = getattr(model, part), getattr(reference, part)
+        for a, b in zip(got.student.parameters(), want.student.parameters()):
+            torch.testing.assert_close(a.grad, b.grad, rtol=1e-5, atol=1e-6)
+        assert all(p.grad is None for p in got.teacher.parameters())
+
+
+def test_momentum_encoder_evaluates_the_teacher():
+    model = _model(momentum_encoder=True).eval()
+    with torch.no_grad():
+        for p in model.backbone.teacher.parameters():
+            p.mul_(1.1)
+    v1, _ = _views()
+    torch.testing.assert_close(model(v1).embedding, model.backbone.teacher(v1))

@@ -27,6 +27,11 @@ def tico(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
               projections (updated in place during training)
             - beta: EMA momentum of the covariance
             - rho: Weight of the covariance-contrast term
+            - momentum_encoder: Optional, default False. If True, ``backbone``
+              and ``projector`` are ``TeacherStudentWrapper`` and training
+              follows Algorithm 1 of the paper: the teacher embeds the second
+              view, and the covariance comes from the first view only, with a
+              gradient through the current batch's share of it
         batch: Either exactly two views (from MultiViewTransform, as a list
             or as named views) or a single dict with ``"image"`` (validation /
             single-view input).
@@ -62,13 +67,20 @@ def tico(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             )
     """
     out = {}
+    momentum = getattr(self, "momentum_encoder", False)
+    encode = self.backbone.forward_teacher if momentum else self.backbone
 
     views = _get_views_list(batch)
     if views is not None:
         if len(views) != 2:
             raise ValueError(f"TiCO requires exactly 2 views, got {len(views)}.")
-        h1 = self.backbone(views[0]["image"])
-        h2 = self.backbone(views[1]["image"])
+        if momentum and self.training:
+            h1 = self.backbone.forward_student(views[0]["image"])
+            with torch.no_grad():
+                h2 = encode(views[1]["image"])
+        else:
+            h1 = encode(views[0]["image"])
+            h2 = encode(views[1]["image"])
         out["embedding"] = torch.cat([h1, h2], dim=0)
         if "label" in views[0]:
             out["label"] = torch.cat([view["label"] for view in views], dim=0)
@@ -76,22 +88,31 @@ def tico(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         if self.training:
             # Always work on unit-norm projections so the running covariance is
             # bounded — without this, ``z^T C z`` can explode during training.
-            z1n = F.normalize(self.projector(h1), dim=-1)
-            z2n = F.normalize(self.projector(h2), dim=-1)
+            if momentum:
+                z1n = F.normalize(self.projector.forward_student(h1), dim=-1)
+                with torch.no_grad():
+                    z2n = F.normalize(self.projector.forward_teacher(h2), dim=-1)
+                z = z1n.float()
+                C = self.beta * self.C + (1 - self.beta) * (z.T @ z) / z.shape[0]
+                self.C.copy_(C.detach())
+                C = C.to(z1n.dtype)
+            else:
+                z1n = F.normalize(self.projector(h1), dim=-1)
+                z2n = F.normalize(self.projector(h2), dim=-1)
 
-            # Update EMA covariance from both unit-norm views.
-            with torch.no_grad():
-                z_cat = torch.cat([z1n, z2n], dim=0).float()
-                B = z_cat.shape[0]
-                C_batch = (z_cat.T @ z_cat) / B
-                self.C.mul_(self.beta).add_(C_batch, alpha=1 - self.beta)
+                # Update EMA covariance from both unit-norm views.
+                with torch.no_grad():
+                    z_cat = torch.cat([z1n, z2n], dim=0).float()
+                    B = z_cat.shape[0]
+                    C_batch = (z_cat.T @ z_cat) / B
+                    self.C.mul_(self.beta).add_(C_batch, alpha=1 - self.beta)
+                C = self.C.detach().to(z1n.dtype)
 
             # Invariance: 2 - 2·cos(z1, z2) ≥ 0
             inv = 2 - 2 * (z1n * z2n).sum(dim=-1).mean()
 
             # Covariance contrast — penalise alignment of student projections
             # with the principal directions of the running covariance.
-            C = self.C.detach().to(z1n.dtype)
             cov_term = (z1n @ C * z1n).sum(dim=-1).mean()
 
             out["loss"] = inv + self.rho * cov_term
@@ -104,7 +125,7 @@ def tico(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             )
     else:
         # Single-view validation
-        out["embedding"] = self.backbone(batch["image"])
+        out["embedding"] = encode(batch["image"])
         if "label" in batch:
             out["label"] = batch["label"]
 

@@ -111,7 +111,9 @@ RECIPES: dict[str, Recipe] = {
     "SimSiam": Recipe(),
     "SpectralCL": Recipe(),
     "SSLEY": Recipe(),
-    "TiCO": Recipe(),
+    # As in the paper: a momentum encoder for the second view. One shared network
+    # collapsed after epoch 30. The paper's rho is 8 on a loss half as large.
+    "TiCO": Recipe(kwargs=dict(momentum_encoder=True, rho=16.0)),
     "TWIST": Recipe(lr=3e-4, weight_decay=0.06),
     "VIbCReg": Recipe(),
     "VICReg": Recipe(kwargs=dict(projector_dims=(2048, 2048, 2048))),
