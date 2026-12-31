@@ -3,8 +3,14 @@
 from typing import Any, Optional
 
 import torch
+import torch.nn.functional as F
 
-from stable_pretraining.methods._common import _get_views_list
+from stable_pretraining.methods._common import (
+    _bank_nce,
+    _draw_negatives,
+    _get_views_list,
+    _update_bank,
+)
 from stable_pretraining.utils import all_gather, get_rank
 
 __all__ = ["cmc"]
@@ -35,6 +41,11 @@ def cmc(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
               negatives from a per-instance momentum memory bank); if absent,
               negatives are only the in-batch/cross-GPU candidates (see Note
               below).
+            - memory_l / memory_ab (optional): ``[N, D]`` buffers with one slot
+              per training image, the paper's memory bank. They replace the
+              in-batch and queued negatives and need ``"sample_idx"`` in the
+              views, plus the attributes ``memory_negatives`` and
+              ``memory_momentum``
 
         batch: A list of exactly 2 view dicts produced by
             ``stable_pretraining.data.transforms.RGBToLabViews`` — the L
@@ -59,7 +70,10 @@ def cmc(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         checkpoints its own, following
         :class:`~stable_pretraining.methods.pirl.PIRL`'s ``UnsortedQueue``
         usage) — it only adds more negatives, it does not change which
-        in-batch candidates are shared across GPUs.
+        in-batch candidates are shared across GPUs. With the queue, positives
+        are always newer than the queued negatives and training can collapse;
+        with ``memory_l`` / ``memory_ab`` both come from the bank, as in the
+        paper.
 
     Example:
         ::
@@ -110,7 +124,11 @@ def cmc(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
 
         queue_l = getattr(self, "queue_l", None)
         queue_ab = getattr(self, "queue_ab", None)
-        if queue_l is not None and queue_ab is not None:
+        if torch.is_tensor(getattr(self, "memory_l", None)):
+            if "sample_idx" not in l_view:
+                raise ValueError("CMC's memory bank needs 'sample_idx' in the views")
+            out["loss"] = _memory_loss(self, l_proj, ab_proj, l_view["sample_idx"])
+        elif queue_l is not None and queue_ab is not None:
             bank_l = queue_l.get().detach()
             bank_ab = queue_ab.get().detach()
             out["loss"] = _cmc_bidirectional_loss(
@@ -131,6 +149,19 @@ def cmc(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         )
 
     return out
+
+
+def _memory_loss(self, l_proj, ab_proj, idx) -> torch.Tensor:
+    """Each view against the *other* view's memory bank, which then moves."""
+    z_l, z_ab = F.normalize(l_proj, dim=-1), F.normalize(ab_proj, dim=-1)
+    loss = 0.0
+    for z, bank in ((z_l, self.memory_ab), (z_ab, self.memory_l)):
+        positive = bank.index_select(0, idx)
+        negatives = _draw_negatives(bank, self.memory_negatives)
+        loss = loss + 0.5 * _bank_nce(z, positive, negatives, self.cmc_loss.temperature)
+    _update_bank(self.memory_l, idx, z_l, self.memory_momentum)
+    _update_bank(self.memory_ab, idx, z_ab, self.memory_momentum)
+    return loss
 
 
 def _cmc_bidirectional_loss(

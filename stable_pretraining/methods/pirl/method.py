@@ -18,6 +18,7 @@ import torch.nn as nn
 from stable_pretraining.backbone import from_timm
 from stable_pretraining.callbacks.queues import UnsortedQueue
 from stable_pretraining.methods._base import Method, MethodOutput
+from stable_pretraining.methods._common import _new_bank
 
 from .forward import pirl
 from .meta import META
@@ -109,5 +110,4 @@ class PIRL(Method):
                 max_length=queue_length, shape=(projector_dim,), dtype=torch.float32
             )
         else:
-            slots = torch.randn(memory_size, projector_dim)
-            self.register_buffer("memory", nn.functional.normalize(slots, dim=-1))
+            self.register_buffer("memory", _new_bank(memory_size, projector_dim))

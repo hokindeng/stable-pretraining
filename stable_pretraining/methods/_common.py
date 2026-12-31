@@ -8,16 +8,54 @@ from typing import Callable, List, Optional, Sequence
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from loguru import logger as logging
 
 from stable_pretraining.backbone import BatchNorm1dNoBias
+from stable_pretraining.utils import all_gather
 
 __all__ = [
+    "_bank_nce",
     "_build_projector",
+    "_draw_negatives",
     "_embed_views",
     "_get_views_by_prefix",
     "_get_views_list",
+    "_new_bank",
+    "_update_bank",
 ]
+
+
+def _new_bank(size: int, dim: int) -> torch.Tensor:
+    """Memory bank with one random unit vector per training image."""
+    return F.normalize(torch.randn(size, dim), dim=-1)
+
+
+def _draw_negatives(bank, count: int):
+    """``count`` random slots of the bank, the same ones for the whole batch."""
+    # Drawn on the CPU, as the values are needed only once.
+    return bank.index_select(0, torch.randint(len(bank), (count,)).to(bank.device))
+
+
+def _bank_nce(z, positive, negatives, temperature: float):
+    """InfoNCE of the unit vectors ``z`` against slots of a memory bank.
+
+    ``positive`` holds the slot of each image. It is as old as the negatives, so
+    telling fresh from stale features does not help.
+    """
+    z = z.float()
+    logits = torch.cat([(z * positive).sum(-1, keepdim=True), z @ negatives.T], dim=1)
+    target = torch.zeros(len(z), dtype=torch.long, device=z.device)
+    return F.cross_entropy(logits / temperature, target)
+
+
+@torch.no_grad()
+def _update_bank(bank, idx, z, momentum: float):
+    """Move the slots of the global batch towards ``z``, on every rank alike."""
+    slots = torch.cat(all_gather(idx))
+    fresh = torch.cat(all_gather(z.detach().float().contiguous()))
+    moved = momentum * bank.index_select(0, slots) + (1 - momentum) * fresh
+    bank.index_copy_(0, slots, F.normalize(moved, dim=-1))
 
 
 def _get_views_list(batch: dict):
