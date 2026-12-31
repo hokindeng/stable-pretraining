@@ -187,6 +187,11 @@ class OrderedQueue(HostStateMixin, torch.nn.Module):
             )
             self.register_buffer("initialized", torch.tensor(True))
 
+    def _order(self, start, end):
+        # The range is new at every step. Made on the CPU: a device that compiles
+        # its operations would build, and keep, one more program per step.
+        return torch.arange(start, end).to(self.order_indices.device)
+
     def append(self, item):
         """Append item(s) to the queue with order tracking.
 
@@ -216,20 +221,16 @@ class OrderedQueue(HostStateMixin, torch.nn.Module):
         if batch_size >= self.max_length:
             # Keep only the last max_length items from the batch
             self.out[:] = item[-self.max_length :]
-            self.order_indices[:] = torch.arange(
-                count + batch_size - self.max_length,
-                count + batch_size,
-                device=self.order_indices.device,
+            self.order_indices[:] = self._order(
+                count + batch_size - self.max_length, count + batch_size
             )
             self._write_state(pointer=0, filled=True, global_counter=count + batch_size)
         elif pointer + batch_size < self.max_length:
             # Simple case: no wraparound
             self.out[pointer : pointer + batch_size] = item
             # Assign sequential order indices
-            self.order_indices[pointer : pointer + batch_size] = torch.arange(
-                count,
-                count + batch_size,
-                device=self.order_indices.device,
+            self.order_indices[pointer : pointer + batch_size] = self._order(
+                count, count + batch_size
             )
             self._write_state(
                 pointer=pointer + batch_size, global_counter=count + batch_size
@@ -241,15 +242,9 @@ class OrderedQueue(HostStateMixin, torch.nn.Module):
             self.out[: batch_size - remaining] = item[remaining:]
 
             # Update order indices for wraparound
-            self.order_indices[-remaining:] = torch.arange(
-                count,
-                count + remaining,
-                device=self.order_indices.device,
-            )
-            self.order_indices[: batch_size - remaining] = torch.arange(
-                count + remaining,
-                count + batch_size,
-                device=self.order_indices.device,
+            self.order_indices[-remaining:] = self._order(count, count + remaining)
+            self.order_indices[: batch_size - remaining] = self._order(
+                count + remaining, count + batch_size
             )
 
             self._write_state(
