@@ -164,3 +164,40 @@ def test_composable_module_matches_the_class():
         got = module(dict(batch), stage="fit")
         for key in ("loss", "embedding"):
             torch.testing.assert_close(got[key], expected[key], rtol=0, atol=0)
+
+
+def test_memory_bank_matches_the_paper_and_moves_only_the_batch_slots():
+    model = _model(memory_size=10, memory_negatives=6, temperature=0.2).train()
+    assert not hasattr(model, "queue")
+    images, idx = _images(), torch.tensor([7, 0, 3, 9])
+    before = model.memory.clone()
+
+    torch.manual_seed(5)
+    out = model({"image": images, "sample_idx": idx}, stage="fit")
+    torch.manual_seed(5)
+    jigsaw = _shuffle_patches(images, grid=model.jigsaw_grid)
+    negatives = before[torch.randint(10, (6,))]
+    z_img = F.normalize(model.proj_image(model.backbone(images)), dim=-1).detach()
+    z_jig = F.normalize(model.proj_jigsaw(model.backbone(jigsaw)), dim=-1).detach()
+
+    def nce(z):
+        logits = torch.cat(
+            [(z * before[idx]).sum(-1, keepdim=True), z @ negatives.T], 1
+        )
+        return -torch.log_softmax(logits / 0.2, dim=1)[:, 0].mean()
+
+    torch.testing.assert_close(
+        out["loss"].detach(), 0.5 * nce(z_jig) + 0.5 * nce(z_img)
+    )
+
+    expected = before.clone()
+    expected[idx] = F.normalize(0.5 * before[idx] + 0.5 * z_img, dim=-1)
+    torch.testing.assert_close(model.memory, expected)
+    out["loss"].backward()
+    assert model.proj_image.weight.grad.abs().sum() > 0
+
+
+def test_memory_bank_needs_sample_indices():
+    model = _model(memory_size=10, memory_negatives=6).train()
+    with pytest.raises(ValueError, match="sample_idx"):
+        model({"image": _images()}, stage="fit")
