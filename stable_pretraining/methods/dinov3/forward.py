@@ -5,7 +5,10 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
-from stable_pretraining.methods._common import _get_views_by_prefix
+from stable_pretraining.methods._common import (
+    _get_views_by_prefix,
+    _teacher_temperature,
+)
 
 __all__ = ["dinov3"]
 
@@ -116,8 +119,9 @@ def dinov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         s_cls_logits = s_cls_logits_g
 
     n_cls = t_cls_logits.numel() // t_cls_logits.shape[-1]
+    temperature_teacher = _teacher_temperature(self)
     teacher_cls_probs = self.dinov2_loss.dino_loss.sinkhorn_knopp_teacher(
-        t_cls_logits, teacher_temp=self.temperature_teacher, num_samples=n_cls
+        t_cls_logits, teacher_temp=temperature_teacher, num_samples=n_cls
     )
     loss_cls = self.dinov2_loss.dino_loss(s_cls_logits, teacher_cls_probs)
 
@@ -126,7 +130,7 @@ def dinov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
     t_patch_flat = t_patch_logits.reshape(-1, t_patch_logits.shape[-1])[mask_flat]
     teacher_patch_probs = self.dinov2_loss.ibot_loss.sinkhorn_knopp_teacher(
         t_patch_flat,
-        teacher_temp=self.temperature_teacher,
+        teacher_temp=temperature_teacher,
         num_samples=t_patch_flat.shape[0],
     )
     loss_patch = self.dinov2_loss.ibot_loss(s_patch_flat, teacher_patch_probs)

@@ -18,6 +18,7 @@ from .nn_modules import (
     ImageToVideoEncoder,
     IterNorm,
     L2Norm,
+    UnitPrototypes,
     Normalize,
 )
 from .nin import NetworkInNetwork, nin_block
@@ -116,6 +117,7 @@ __all__ = [
     ImageToVideoEncoder,
     IterNorm,
     L2Norm,
+    UnitPrototypes,
     Normalize,
     from_timm,
     from_torchvision,

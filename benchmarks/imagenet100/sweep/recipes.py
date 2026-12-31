@@ -61,6 +61,10 @@ class Recipe:
 
 
 _DINO_HEADS = dict(n_cls_prototypes=8192, n_patch_prototypes=2048)
+# As in the official code. Without both, the CLS loss stayed at ln(8192) for 24 epochs.
+_DINOV2 = dict(
+    unit_prototypes=True, warmup_epochs_temperature_teacher=10, **_DINO_HEADS
+)
 
 RECIPES: dict[str, Recipe] = {
     # --- two augmented views -------------------------------------------------
@@ -133,8 +137,8 @@ RECIPES: dict[str, Recipe] = {
             warmup_epochs_temperature_teacher=10,
         ),
     ),
-    "DINOv2": Recipe(views="crops_2_6", kwargs=_DINO_HEADS),
-    "DINOv3": Recipe(views="crops_2_6", kwargs=_DINO_HEADS),
+    "DINOv2": Recipe(views="crops_2_6", kwargs=_DINOV2),
+    "DINOv3": Recipe(views="crops_2_6", kwargs=_DINOV2),
     "iBOT": Recipe(
         views="crops_2_0",
         kwargs=dict(warmup_epochs_temperature_teacher=10, **_DINO_HEADS),

@@ -24,7 +24,7 @@ from typing import Union
 import torch
 import torch.nn as nn
 
-from stable_pretraining.backbone import L2Norm, TeacherStudentWrapper
+from stable_pretraining.backbone import L2Norm, TeacherStudentWrapper, UnitPrototypes
 from stable_pretraining.losses import DINOv2Loss
 from stable_pretraining.methods._base import Method, MethodOutput, multi_crop
 
@@ -39,7 +39,11 @@ DINOv2Output = MethodOutput
 
 
 def _ibot_head(
-    in_dim: int, hidden_dim: int, bottleneck_dim: int, n_prototypes: int
+    in_dim: int,
+    hidden_dim: int,
+    bottleneck_dim: int,
+    n_prototypes: int,
+    unit_prototypes: bool = False,
 ) -> nn.Module:
     return nn.Sequential(
         nn.Linear(in_dim, hidden_dim),
@@ -48,7 +52,9 @@ def _ibot_head(
         nn.GELU(),
         nn.Linear(hidden_dim, bottleneck_dim),
         L2Norm(),
-        nn.Linear(bottleneck_dim, n_prototypes, bias=False),
+        UnitPrototypes(bottleneck_dim, n_prototypes)
+        if unit_prototypes
+        else nn.Linear(bottleneck_dim, n_prototypes, bias=False),
     )
 
 
@@ -71,6 +77,12 @@ class DINOv2(Method):
     :param koleo_weight: Weight on the optional KoLeo spreading penalty
         summed over each global view's student CLS embeddings (default 0.0;
         the DINOv2 paper uses 0.1).
+    :param unit_prototypes: Keep every prototype at unit length, as the official
+        heads do (default False). Without it the teacher's targets start almost
+        uniform, and the CLS term can settle there: ln(prototypes), no signal.
+    :param temperature_teacher_warmup: Teacher temperature at epoch 0 (default 0.04).
+    :param warmup_epochs_temperature_teacher: Epochs of linear warmup to
+        ``temperature_teacher`` (default 0: none; the paper uses 30).
 
     Example::
 
@@ -105,6 +117,9 @@ class DINOv2(Method):
         image_size: int = 224,
         pretrained: bool = False,
         koleo_weight: float = 0.0,
+        unit_prototypes: bool = False,
+        temperature_teacher_warmup: float = 0.04,
+        warmup_epochs_temperature_teacher: int = 0,
     ):
         super().__init__()
         if not math.isfinite(koleo_weight) or koleo_weight < 0:
@@ -136,6 +151,8 @@ class DINOv2(Method):
         self.mask_ratio = mask_ratio
         self.patch_loss_weight = patch_loss_weight
         self.temperature_teacher = temperature_teacher
+        self.warmup_temperature_teacher = temperature_teacher_warmup
+        self.warmup_epochs_temperature_teacher = warmup_epochs_temperature_teacher
         self.image_size = image_size
         self.koleo_weight = koleo_weight
 
@@ -151,6 +168,7 @@ class DINOv2(Method):
                 projector_hidden_dim,
                 projector_bottleneck_dim,
                 n_cls_prototypes,
+                unit_prototypes,
             ),
             warm_init=True,
             base_ema_coefficient=ema_decay_start,
@@ -162,6 +180,7 @@ class DINOv2(Method):
                 projector_hidden_dim,
                 projector_bottleneck_dim,
                 n_patch_prototypes,
+                unit_prototypes,
             ),
             warm_init=True,
             base_ema_coefficient=ema_decay_start,

@@ -206,6 +206,16 @@ def _byol_mlp(in_dim: int, hidden_dim: int, out_dim: int) -> nn.Module:
     )
 
 
+def _teacher_temperature(self) -> float:
+    """Teacher temperature of this epoch: constant, or after a linear warmup."""
+    final = self.temperature_teacher
+    epochs = getattr(self, "warmup_epochs_temperature_teacher", 0)
+    if not epochs or self.current_epoch >= epochs:
+        return final
+    start = self.warmup_temperature_teacher
+    return start + (final - start) * self.current_epoch / epochs
+
+
 def _projector(in_dim: int, hidden_dim: int, out_dim: int) -> nn.Module:
     return nn.Sequential(
         nn.Linear(in_dim, hidden_dim),

@@ -39,6 +39,22 @@ class BatchNorm1dNoBias(torch.nn.BatchNorm1d):
             self.bias.zero_()
 
 
+class UnitPrototypes(torch.nn.Linear):
+    """Prototype layer whose rows have unit length: with L2Norm in front, cosines.
+
+    The last layer of the official DINO, iBOT and DINOv2 heads
+    (``weight_norm`` with the gain fixed at 1).
+    """
+
+    def __init__(self, in_features: int, out_features: int):
+        super().__init__(in_features, out_features, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.linear(
+            x, torch.nn.functional.normalize(self.weight, dim=-1)
+        )
+
+
 class L2Norm(torch.nn.Module):
     """L2 normalization layer that normalizes input to unit length.
 
