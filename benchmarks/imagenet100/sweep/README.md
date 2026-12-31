@@ -23,7 +23,9 @@ SubJEPA and TS2Vec need text, video, series, trajectories or points.
 **Read with care.** SALT and MIMRefiner start from the MAE run, so they see 800 epochs.
 BEiT uses a random-projection tokenizer. LFR trains its encoder in one epoch out of six.
 LocalDIM needs a convnet and uses ResNet-18. CMC trains two encoders. Methods with local
-crops process more pixels per epoch.
+crops process more pixels per epoch. PIRL and CMC were designed for ResNets and collapse
+here with their linear heads on a ViT; `head_norm=True` puts a batch norm in front of the
+heads. CMC uses in-batch negatives only.
 
 **Changed for speed** (`fast.py`). A Trainium chip compiles one program per tensor
 shape, so a few shapes are limited. The predictor and target masks of IJEPA, IWM and

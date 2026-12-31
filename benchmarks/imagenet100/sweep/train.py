@@ -69,8 +69,6 @@ def build(args, steps, dataset_size):
         kwargs[recipe.encoder_arg] = recipe.backbone
     if args.method == "DIET":
         kwargs["num_samples"] = dataset_size
-    if args.method == "PIRL":
-        kwargs["memory_size"] = dataset_size
     if args.method == "PCL":  # the class default of 2 negatives is a toy value
         kwargs["num_proto_negatives"] = min(1024, pcl_clusters(dataset_size)[0] // 2)
     if args.method == "CAPI":

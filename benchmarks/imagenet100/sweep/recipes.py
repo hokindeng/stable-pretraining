@@ -92,10 +92,7 @@ RECIPES: dict[str, Recipe] = {
     "MSN": Recipe(),
     "NNCLR": Recipe(kwargs=dict(queue_length=8192), lr=1e-3),
     "PMSN": Recipe(),
-    "PIRL": Recipe(
-        kwargs=dict(head_norm=True),
-        note="memory bank with one slot per image, as in the paper",
-    ),
+    "PIRL": Recipe(kwargs=dict(queue_length=8192, head_norm=True)),
     "PolyView": Recipe(note="2 views, where it equals SimCLR"),
     "ReSA": Recipe(),
     "ReSSL": Recipe(),

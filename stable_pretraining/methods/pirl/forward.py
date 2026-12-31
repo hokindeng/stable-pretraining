@@ -6,7 +6,6 @@ import torch
 import torch.nn.functional as F
 
 from stable_pretraining.methods._common import _embed_views, _get_views_list
-from stable_pretraining.utils import all_gather
 
 __all__ = ["pirl"]
 
@@ -42,36 +41,6 @@ def _shuffle_patches(images: torch.Tensor, grid: int = 4) -> torch.Tensor:
     return out
 
 
-def _memory_nce(self, z_img, z_jig, idx):
-    """Eq. 5 of the paper: both views against the image's slot in the memory.
-
-    The positive ``m_I`` and the negatives are equally old, so telling fresh
-    from stale features does not help, and ``m_I`` comes from another crop of the
-    image. The slots of the global batch move after the loss is computed.
-    """
-    z_img, z_jig = z_img.float(), z_jig.float()
-    with torch.no_grad():
-        positive = self.memory.index_select(0, idx)
-        # Drawn on the CPU, as the shapes and values are needed only once.
-        drawn = torch.randint(len(self.memory), (self.memory_negatives,))
-        negatives = self.memory.index_select(0, drawn.to(idx.device))
-
-    def nce(z):
-        pos = (z * positive).sum(dim=-1, keepdim=True)
-        logits = torch.cat([pos, z @ negatives.T], dim=1) / self.temperature
-        target = torch.zeros(len(z), dtype=torch.long, device=z.device)
-        return F.cross_entropy(logits, target)
-
-    loss = self.lambda_pirl * nce(z_jig) + (1 - self.lambda_pirl) * nce(z_img)
-    with torch.no_grad():
-        slots = torch.cat(all_gather(idx))
-        fresh = torch.cat(all_gather(z_img.detach().contiguous()))
-        momentum = self.memory_momentum
-        moved = momentum * self.memory.index_select(0, slots) + (1 - momentum) * fresh
-        self.memory.index_copy_(0, slots, F.normalize(moved, dim=-1))
-    return loss
-
-
 def pirl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
     """Forward function for PIRL (Pretext-Invariant Representation Learning).
 
@@ -92,10 +61,6 @@ def pirl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             - lambda_pirl: Weight of the (jigsaw, image) term against the
               (image, image) term
             - jigsaw_grid: Grid size of the jigsaw
-            - memory (optional): ``[N, D]`` buffer with one slot per training
-              image, the paper's memory bank. Replaces ``queue`` and needs
-              ``"sample_idx"`` in the batch, plus the attributes
-              ``memory_negatives`` and ``memory_momentum``
         batch: A dict with ``"image"`` [B, C, H, W] (square images). A
             multi-view batch (from MultiViewTransform) is accepted too: its
             first view is used and the other views are ignored.
@@ -114,9 +79,7 @@ def pirl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         Introduced in the PIRL paper :cite:`misra2020self`. The memory bank is
         a FIFO queue of image projections that includes the current batch, so
         each image also meets its own key among the negatives. It is kept
-        per GPU (not gathered across DDP ranks). There, positives are always
-        newer than the negatives and training can collapse; with ``memory``
-        both come from the bank, as in the paper.
+        per GPU (not gathered across DDP ranks).
 
     Example:
         ::
@@ -154,15 +117,6 @@ def pirl(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
     out["embedding"] = h_img
     z_img = F.normalize(self.proj_image(h_img), dim=-1)
     z_jig = F.normalize(self.proj_jigsaw(h_jig), dim=-1)
-
-    if getattr(self, "memory", None) is not None:
-        if "sample_idx" not in view:
-            raise ValueError("PIRL's memory bank needs 'sample_idx' in the batch")
-        out["loss"] = _memory_nce(self, z_img, z_jig, view["sample_idx"])
-        self.log(
-            f"{stage}/loss", out["loss"], on_step=True, on_epoch=True, sync_dist=True
-        )
-        return out
 
     with torch.no_grad():
         queue_keys = self.queue.append(z_img.detach().to(torch.float32)).to(z_img.dtype)

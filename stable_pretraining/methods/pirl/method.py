@@ -10,7 +10,7 @@ References:
     Representations." CVPR 2020. https://arxiv.org/abs/1912.01991
 """
 
-from typing import Optional, Union
+from typing import Union
 
 import torch
 import torch.nn as nn
@@ -40,13 +40,6 @@ class PIRL(Method):
     :param lambda_pirl: Weight on the (jigsaw, original) loss vs (jigsaw,
         shuffled-elsewhere) (default 0.5).
     :param jigsaw_grid: Grid size for the jigsaw transform (default 3).
-    :param memory_size: Number of training images. Gives every image a slot in a
-        memory bank, as in the paper, instead of the queue; batches then need
-        ``"sample_idx"`` (default ``None``: the queue).
-    :param memory_negatives: Negatives drawn from the memory bank at each step
-        (default 32000, as in the paper).
-    :param memory_momentum: Weight of the old value when a slot is updated
-        (default 0.5, as in the paper).
     :param head_norm: Batch-normalize the features (no scale, no shift) in front
         of the projection heads (default ``False``). Recommended for backbones
         without batch normalization, such as ViTs: their features share a large
@@ -78,9 +71,6 @@ class PIRL(Method):
         temperature: float = 0.07,
         lambda_pirl: float = 0.5,
         jigsaw_grid: int = 4,
-        memory_size: Optional[int] = None,
-        memory_negatives: int = 32000,
-        memory_momentum: float = 0.5,
         head_norm: bool = False,
         low_resolution: bool = False,
         pretrained: bool = False,
@@ -112,12 +102,6 @@ class PIRL(Method):
                 for head in (self.proj_image, self.proj_jigsaw)
             )
 
-        self.memory_negatives = memory_negatives
-        self.memory_momentum = memory_momentum
-        if memory_size is None:
-            self.queue = UnsortedQueue(
-                max_length=queue_length, shape=(projector_dim,), dtype=torch.float32
-            )
-        else:
-            slots = torch.randn(memory_size, projector_dim)
-            self.register_buffer("memory", nn.functional.normalize(slots, dim=-1))
+        self.queue = UnsortedQueue(
+            max_length=queue_length, shape=(projector_dim,), dtype=torch.float32
+        )
