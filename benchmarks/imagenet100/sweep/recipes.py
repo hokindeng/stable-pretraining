@@ -92,7 +92,10 @@ RECIPES: dict[str, Recipe] = {
     "MSN": Recipe(),
     "NNCLR": Recipe(kwargs=dict(queue_length=8192), lr=1e-3),
     "PMSN": Recipe(),
-    "PIRL": Recipe(note="memory bank with one slot per image, as in the paper"),
+    "PIRL": Recipe(
+        kwargs=dict(head_norm=True),
+        note="memory bank with one slot per image, as in the paper",
+    ),
     "PolyView": Recipe(note="2 views, where it equals SimCLR"),
     "ReSA": Recipe(),
     "ReSSL": Recipe(),
@@ -111,7 +114,11 @@ RECIPES: dict[str, Recipe] = {
     "VICRegL": Recipe(),
     "WMSE": Recipe(lr=2e-3, weight_decay=1e-6),
     # --- two views, packed differently ---------------------------------------
-    "CMC": Recipe(views="lab", note="two ViT-S/16, one per color space"),
+    "CMC": Recipe(
+        views="lab",
+        kwargs=dict(queue_length=0, head_norm=True),
+        note="two ViT-S/16, one per color space; in-batch negatives",
+    ),
     "EquiMod": Recipe(views="equimod"),
     "IWM": Recipe(
         views="iwm",

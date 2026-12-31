@@ -132,6 +132,10 @@ class CMC(Method):
         projections used as extra negatives (the paper samples 16384
         negatives). ``0`` disables it, leaving only the in-batch/cross-GPU
         negatives.
+    :param head_norm: Batch-normalize the features (no scale, no shift) in front
+        of the projection heads (default ``False``). Recommended for backbones
+        without batch normalization, such as ViTs: their features share a large
+        common part, and training can collapse onto it.
     :param low_resolution: Adapt first conv for 32x32 inputs (CIFAR-style).
     :param pretrained: Load pretrained timm weights for the encoders.
 
@@ -166,6 +170,7 @@ class CMC(Method):
         projector_dims: Sequence[int] = (128,),
         temperature: float = 0.07,
         queue_length: int = 16384,
+        head_norm: bool = False,
         low_resolution: bool = False,
         pretrained: bool = False,
     ):
@@ -192,6 +197,11 @@ class CMC(Method):
 
         self.projector_l = _build_projector(embed_dim, list(projector_dims))
         self.projector_ab = _build_projector(embed_dim, list(projector_dims))
+        if head_norm:
+            self.projector_l, self.projector_ab = (
+                nn.Sequential(nn.BatchNorm1d(embed_dim, affine=False), head)
+                for head in (self.projector_l, self.projector_ab)
+            )
         self.cmc_loss = CLIPLoss(temperature=temperature)
 
         projector_dim = list(projector_dims)[-1]

@@ -530,3 +530,21 @@ class TestCMCThroughManager:
         # Training continued from where the checkpoint left off (global_step
         # did not reset to 0 and restart from epoch 0).
         assert resumed_trainer.global_step > step_after_first_run
+
+
+def test_head_norm_removes_what_all_images_share():
+    """A constant added to every feature leaves the loss unchanged."""
+    encoders = tuple(
+        torch.nn.Sequential(torch.nn.Flatten(), torch.nn.LazyLinear(8))
+        for _ in range(2)
+    )
+    model = M.CMC(encoders, queue_length=0, head_norm=True).train()
+    l_view, ab_view = torch.randn(4, 1, 224, 224), torch.randn(4, 2, 224, 224)
+    loss = model(l_view, ab_view).loss
+    loss.backward()
+    assert model.projector_l[0].weight is None
+    assert encoders[0][1].weight.grad.abs().sum() > 0
+    with torch.no_grad():
+        for encoder in encoders:
+            encoder[1].bias += 3.0
+        torch.testing.assert_close(model(l_view, ab_view).loss, loss.detach())

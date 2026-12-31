@@ -47,6 +47,10 @@ class PIRL(Method):
         (default 32000, as in the paper).
     :param memory_momentum: Weight of the old value when a slot is updated
         (default 0.5, as in the paper).
+    :param head_norm: Batch-normalize the features (no scale, no shift) in front
+        of the projection heads (default ``False``). Recommended for backbones
+        without batch normalization, such as ViTs: their features share a large
+        common part, and training can collapse onto it.
     :param low_resolution: Adapt first conv for low-res input.
     :param pretrained: Load pretrained timm weights.
 
@@ -77,6 +81,7 @@ class PIRL(Method):
         memory_size: Optional[int] = None,
         memory_negatives: int = 32000,
         memory_momentum: float = 0.5,
+        head_norm: bool = False,
         low_resolution: bool = False,
         pretrained: bool = False,
     ):
@@ -101,6 +106,11 @@ class PIRL(Method):
         # Two projection heads: one for original images, one for the jigsaw.
         self.proj_image = nn.Linear(embed_dim, projector_dim, bias=False)
         self.proj_jigsaw = nn.Linear(embed_dim, projector_dim, bias=False)
+        if head_norm:
+            self.proj_image, self.proj_jigsaw = (
+                nn.Sequential(nn.BatchNorm1d(embed_dim, affine=False), head)
+                for head in (self.proj_image, self.proj_jigsaw)
+            )
 
         self.memory_negatives = memory_negatives
         self.memory_momentum = memory_momentum

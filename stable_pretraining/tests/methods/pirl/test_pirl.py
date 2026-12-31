@@ -201,3 +201,16 @@ def test_memory_bank_needs_sample_indices():
     model = _model(memory_size=10, memory_negatives=6).train()
     with pytest.raises(ValueError, match="sample_idx"):
         model({"image": _images()}, stage="fit")
+
+
+def test_head_norm_centers_the_features_of_both_heads():
+    model = _model(head_norm=True).train()
+    seen = []
+    for head in (model.proj_image, model.proj_jigsaw):
+        head[1].register_forward_pre_hook(lambda _, args: seen.append(args[0]))
+    model({"image": _images()}, stage="fit")["loss"].backward()
+    assert len(seen) == 2
+    for features in seen:
+        torch.testing.assert_close(
+            features.mean(0), torch.zeros(model.embed_dim), atol=1e-5, rtol=0
+        )
