@@ -60,13 +60,16 @@ class Recipe:
     note: str = ""
 
 
-# As in the official code: prototypes of unit length, and a warmup of the teacher's
-# temperature. Without both, DINOv2's CLS loss stayed at ln(8192) for 30 epochs.
+# Prototypes of unit length, as in the official code, and a teacher temperature that
+# stays at 0.04. Without the first, DINOv2's CLS loss stayed at ln(8192) for 30 epochs.
+# With a warmup to 0.07, DINOv3's collapsed to it after epoch 40: against the student's
+# 0.1 the targets are too flat while the views of an image still disagree.
 _DINO_HEADS = dict(
     n_cls_prototypes=8192,
     n_patch_prototypes=2048,
     unit_prototypes=True,
-    warmup_epochs_temperature_teacher=10,
+    temperature_teacher=0.04,
+    warmup_epochs_temperature_teacher=0,
 )
 
 RECIPES: dict[str, Recipe] = {
