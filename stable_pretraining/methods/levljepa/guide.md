@@ -61,7 +61,7 @@ import stable_pretraining as spt
 
 model = spt.LeVLJEPA(
     vision_encoder=vision_encoder,  # returns [B, vision_dim]
-    text_encoder=text_encoder,  # returns last_hidden_state [B, L, text_dim]
+    text_encoder=text_encoder,      # returns last_hidden_state [B, L, text_dim]
     vision_dim=192,
     text_dim=192,
     embedding_dim=192,
