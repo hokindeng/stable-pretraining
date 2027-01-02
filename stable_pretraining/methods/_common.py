@@ -245,3 +245,38 @@ def _two_views_or_list(view1, view2=None, *more_views, label=None) -> dict:
 _two_views_or_list.trains_when = lambda view1, view2=None, *more_views, label=None: (
     len(view1) != 1 if isinstance(view1, (list, tuple)) else view2 is not None
 )
+
+
+def _student_patch_mask(module: nn.Module, images: torch.Tensor) -> torch.Tensor:
+    """Patches hidden from the student, ``[B, N]`` floats with 1 where hidden.
+
+    With ``module.mask_ratio_min_max`` unset, every image loses a random
+    ``module.mask_ratio`` of its patches. Otherwise the masks are those of the
+    official DINOv2 and iBOT code: rectangular blocks, on a fraction
+    ``module.mask_sample_probability`` of the images only, covering between the two
+    ratios of the patches.
+
+    Args:
+        module: Carries ``backbone.student`` (a timm ViT) and the settings above.
+        images: The global crops, ``[B, 3, H, W]``.
+    """
+    from stable_pretraining.methods.simdinov2.forward import (
+        _patch_grid,
+        _simdinov2_patch_masks,
+    )
+
+    grid = _patch_grid(module.backbone.student, images)
+    n_images, n_patches = images.shape[0], grid[0] * grid[1]
+    if getattr(module, "mask_ratio_min_max", None) is not None:
+        mask = _simdinov2_patch_masks(
+            n_images,
+            n_patches,
+            grid,
+            mask_ratio_min_max=module.mask_ratio_min_max,
+            mask_sample_probability=module.mask_sample_probability,
+        )
+        return mask.to(images.device, torch.get_default_dtype())
+    n_mask = int(round(n_patches * module.mask_ratio))
+    order = torch.rand(n_images, n_patches, device=images.device).argsort(dim=1)
+    mask = torch.zeros(n_images, n_patches, device=images.device)
+    return mask.scatter_(1, order[:, :n_mask], 1.0)

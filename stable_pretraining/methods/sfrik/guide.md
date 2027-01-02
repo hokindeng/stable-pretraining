@@ -55,9 +55,7 @@ layer) from `projector_dims`:
 import torch
 import stable_pretraining as spt
 
-backbone = spt.backbone.from_torchvision(
-    "resnet18", low_resolution=True, weights=None
-)
+backbone = spt.backbone.from_torchvision("resnet18", low_resolution=True, weights=None)
 backbone.fc = torch.nn.Identity()
 model = spt.SFRIK(
     encoder_name=backbone, projector_dims=(512, 512, 512), sim_coeff=256.0
@@ -65,7 +63,6 @@ model = spt.SFRIK(
 model.optim = {"optimizer": {"type": "AdamW", "lr": 1e-3}}
 
 out = model(view1, view2)  # SFRIKOutput(loss, embedding, projection)
-
 ```
 
 Train through `spt.Manager` as in [the quickstart](../../guides/quickstart.md). Batches contain two

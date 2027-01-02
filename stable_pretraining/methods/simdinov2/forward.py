@@ -19,10 +19,8 @@ batched form is kept here, because only the batched form has the seams the
 method needs: one shared RNG pool, per-row ratios fixed up front by the
 stratification ladder, and integer bitmasks rather than ``[h, w]`` tensors.
 
-The helpers are private to the method. Other methods in this codebase keep their
-own masking inline -- see the ``_random_mask`` helpers in ``ibot``, ``dinov2``,
-and ``msn`` -- and none of them share an implementation, so this stays local
-until a second method actually needs it.
+``DINOv2``, ``DINOv3`` and ``iBOT`` use the same masks when their
+``mask_ratio_min_max`` is set (``_student_patch_mask`` in ``methods/_common.py``).
 """
 
 import math

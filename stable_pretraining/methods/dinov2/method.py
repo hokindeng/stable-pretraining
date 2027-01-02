@@ -19,7 +19,7 @@ References:
 """
 
 import math
-from typing import Union
+from typing import Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -67,6 +67,11 @@ class DINOv2(Method):
     :param n_cls_prototypes: CLS prototypes (default 65536).
     :param n_patch_prototypes: Patch prototypes (default 8192).
     :param mask_ratio: Patch mask ratio for the student (default 0.3).
+    :param mask_ratio_min_max: If set, mask blocks that cover between these two
+        fractions of the patches, as the official code does with ``(0.1, 0.5)``,
+        instead of a random ``mask_ratio`` of every image (default None).
+    :param mask_sample_probability: Fraction of the images that get a block mask; the
+        student sees the others whole (default 0.5, the official value).
     :param patch_loss_weight: Weight on the patch loss (default 1.0).
     :param temperature_student: Student softmax temperature (default 0.1).
     :param temperature_teacher: Teacher temperature (default 0.07).
@@ -120,6 +125,8 @@ class DINOv2(Method):
         unit_prototypes: bool = False,
         temperature_teacher_warmup: float = 0.04,
         warmup_epochs_temperature_teacher: int = 0,
+        mask_ratio_min_max: Optional[Tuple[float, float]] = None,
+        mask_sample_probability: float = 0.5,
     ):
         super().__init__()
         if not math.isfinite(koleo_weight) or koleo_weight < 0:
@@ -149,6 +156,8 @@ class DINOv2(Method):
         embed_dim = seq.shape[-1]
         self.embed_dim = embed_dim
         self.mask_ratio = mask_ratio
+        self.mask_ratio_min_max = mask_ratio_min_max
+        self.mask_sample_probability = mask_sample_probability
         self.patch_loss_weight = patch_loss_weight
         self.temperature_teacher = temperature_teacher
         self.warmup_temperature_teacher = temperature_teacher_warmup

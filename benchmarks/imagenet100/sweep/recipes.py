@@ -64,12 +64,15 @@ class Recipe:
 # stays at 0.04. Without the first, DINOv2's CLS loss stayed at ln(8192) for 30 epochs.
 # With a warmup to 0.07, DINOv3's collapsed to it after epoch 40: against the student's
 # 0.1 the targets are too flat while the views of an image still disagree.
+# The official masks: blocks, on half of the images. With a random 30% of every image,
+# DINOv2 lost accuracy from epoch 110 on and DINOv3 from epoch 70 on.
 _DINO_HEADS = dict(
     n_cls_prototypes=8192,
     n_patch_prototypes=2048,
     unit_prototypes=True,
     temperature_teacher=0.04,
     warmup_epochs_temperature_teacher=0,
+    mask_ratio_min_max=(0.1, 0.5),
 )
 
 RECIPES: dict[str, Recipe] = {

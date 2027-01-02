@@ -7,6 +7,7 @@ import torch.nn.functional as F
 
 from stable_pretraining.methods._common import (
     _get_views_by_prefix,
+    _student_patch_mask,
     _teacher_temperature,
 )
 
@@ -34,6 +35,8 @@ def dinov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             - dinov2_loss: DINOv2Loss (its ``dino_loss`` and ``ibot_loss``)
             - n_register_tokens (int): Number of register tokens
             - mask_ratio (float): Fraction of patches masked for the student
+            - mask_ratio_min_max, mask_sample_probability (optional): Use block
+              masks on part of the images instead, as the official code does
             - patch_loss_weight (float): Weight on the patch term
             - koleo_weight (float): Weight on the KoLeo term
             - temperature_teacher (float): Teacher temperature
@@ -87,12 +90,7 @@ def dinov3(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         out["embedding"] = cls.detach()
         return out
 
-    with torch.no_grad():
-        pe = self.backbone.student.patch_embed(global_imgs[:1])
-        n_patches = pe.shape[1] * pe.shape[2] if pe.ndim == 4 else pe.shape[1]
-    mask = _random_mask(
-        self, global_imgs.shape[0], n_patches, device=global_imgs.device
-    )
+    mask = _student_patch_mask(self, global_imgs)
 
     with torch.no_grad():
         t_feats = _encode(self, self.backbone.teacher, global_imgs, mask=None)
@@ -206,12 +204,3 @@ def _encode(self, vit, images, mask=None):
         x = vit.norm_pre(x)
     x = vit.blocks(x)
     return vit.norm(x)
-
-
-def _random_mask(self, B, N, device):
-    n_mask = int(round(N * self.mask_ratio))
-    noise = torch.rand(B, N, device=device)
-    order = noise.argsort(dim=1)
-    mask = torch.zeros(B, N, device=device)
-    mask.scatter_(1, order[:, :n_mask], 1.0)
-    return mask

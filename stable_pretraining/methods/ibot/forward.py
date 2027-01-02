@@ -5,7 +5,10 @@ from typing import Any, Optional
 import torch
 import torch.nn as nn
 
-from stable_pretraining.methods._common import _get_views_by_prefix
+from stable_pretraining.methods._common import (
+    _get_views_by_prefix,
+    _student_patch_mask,
+)
 
 __all__ = ["ibot"]
 
@@ -31,6 +34,8 @@ def ibot(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
             - dino_loss: DINOv1Loss for the CLS term
             - ibot_patch_loss: iBOTPatchLoss for the patch term
             - mask_ratio (float): Fraction of patches masked for the student
+            - mask_ratio_min_max, mask_sample_probability (optional): Use block
+              masks on part of the images instead, as the official code does
             - patch_loss_weight (float): Weight on the patch term
             - temperature_teacher_warmup (float): Starting teacher temperature
             - temperature_teacher (float): Teacher temperature after warmup
@@ -86,12 +91,7 @@ def ibot(self, batch: dict[str, Any], stage: str) -> dict[str, torch.Tensor]:
         out["embedding"] = cls.detach()
         return out
 
-    # Random patch mask for the student forward only
-    with torch.no_grad():
-        n_patches = self.backbone.student.patch_embed(global_imgs[:1]).shape[1]
-    mask = _random_mask(
-        self, global_imgs.shape[0], n_patches, device=global_imgs.device
-    )
+    mask = _student_patch_mask(self, global_imgs)
 
     # Teacher: unmasked
     with torch.no_grad():
@@ -185,12 +185,3 @@ def _encode(
     x = vit.pos_drop(x)
     x = vit.blocks(x)
     return vit.norm(x)
-
-
-def _random_mask(self, B: int, N: int, device) -> torch.Tensor:
-    n_mask = int(round(N * self.mask_ratio))
-    noise = torch.rand(B, N, device=device)
-    order = noise.argsort(dim=1)
-    mask = torch.zeros(B, N, device=device)
-    mask.scatter_(1, order[:, :n_mask], 1.0)
-    return mask

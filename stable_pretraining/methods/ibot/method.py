@@ -10,7 +10,7 @@ References:
     ICLR 2022. https://arxiv.org/abs/2111.07832
 """
 
-from typing import Union
+from typing import Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -69,6 +69,11 @@ class iBOT(Method):
     :param n_cls_prototypes: Number of CLS prototypes (default 65536).
     :param n_patch_prototypes: Number of patch prototypes (default 8192).
     :param mask_ratio: Patch masking ratio for the student (default 0.3).
+    :param mask_ratio_min_max: If set, mask blocks that cover between these two
+        fractions of the patches, as the official code does with ``(0.1, 0.5)``,
+        instead of a random ``mask_ratio`` of every image (default None).
+    :param mask_sample_probability: Fraction of the images that get a block mask; the
+        student sees the others whole (default 0.5, the official value).
     :param patch_loss_weight: Weight on the patch loss term (default 1.0).
     :param temperature_student: Student softmax temperature (default 0.1).
     :param temperature_teacher_warmup: Teacher temperature at start (default 0.04).
@@ -115,6 +120,8 @@ class iBOT(Method):
         image_size: int = 224,
         pretrained: bool = False,
         unit_prototypes: bool = False,
+        mask_ratio_min_max: Optional[Tuple[float, float]] = None,
+        mask_sample_probability: float = 0.5,
     ):
         super().__init__()
 
@@ -136,6 +143,8 @@ class iBOT(Method):
         embed_dim = seq.shape[-1]
         self.embed_dim = embed_dim
         self.mask_ratio = mask_ratio
+        self.mask_ratio_min_max = mask_ratio_min_max
+        self.mask_sample_probability = mask_sample_probability
         self.patch_loss_weight = patch_loss_weight
         self.image_size = image_size
 
